@@ -83,6 +83,8 @@ def prompt(request_id, text):
             {"content": "Read the cells", "priority": "high", "status": "completed"},
             {"content": "Fix the loop", "priority": "high", "status": "in_progress"},
         ]})
+    elif word == "md":
+        say("Use **numpy**:\n\n```python\nimport numpy as np\nnp.ones(3)\n```\n\nOr a list:\n\n```\n[1, 1, 1]\n```\n")
     elif word == "model":
         say(f"model is {state['model']}")
     elif word == "switch":
@@ -119,6 +121,12 @@ for line in sys.stdin:
         else:
             state["servers"] = params.get("mcpServers")
             send({"jsonrpc": "2.0", "id": request_id, "result": new_session()})
+            if "--commands" in sys.argv:
+                update({"sessionUpdate": "available_commands_update", "availableCommands": [
+                    {"name": "review", "description": "Review the notebook", "input": {"hint": "what to look at"}},
+                    {"name": "init", "description": "Write AGENTS.md"},
+                    {"description": "no name, left out"},
+                ]})
     elif method == "session/set_config_option" and params.get("configId") == "model":
         state["model"] = params.get("value")
         send({"jsonrpc": "2.0", "id": request_id, "result": {"configOptions": model_options()}})

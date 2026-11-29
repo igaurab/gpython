@@ -56,6 +56,7 @@ Keys in the panel: enter, ctrl+c, 1-9 for a permission, pgup/pgdn, escape, ctrl+
 `space a` (normal and cell mode) opens the panel. `/model` or `:agent model [NAME]` chooses
 the model: the session's config option of category `model` (`session/set_config_option`), or
 the older `models` list (`session/set_model`); the title shows the current one at the right.
+The input takes several lines, copy and paste work, and `/` lists the agent's commands (plan 19).
 The mouse drags the panel's left edge to resize it; the width is kept as `[agent] width`.
 
 ## Tested
@@ -74,8 +75,8 @@ The mouse drags the panel's left edge to resize it; the width is kept as `[agent
 - The debugger for the agent (stop-if, post-mortem as data) is on `agent-experiments`
   (`gpython debug`); not a tool here yet.
 - The chosen model is not kept for the next conversation. Mode picker (ACP modes, the other
-  config options), slash commands the agent lists, `session/load` (resume), images in a
-  prompt, multi-line input.
+  config options), `session/load` (resume), images in a
+  prompt.
 - The agent's own file diffs are shown in the transcript only, a few lines.
 
 ## Unresolved questions

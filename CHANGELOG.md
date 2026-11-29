@@ -27,6 +27,12 @@ this file as its notes.
 - The agent panel shows the model in use at the right of its title. `/model` in the panel (or
   `:agent model`) lists the agent's models: `j` / `k` move, `enter` chooses. `/model NAME`
   chooses one by name. The choice is for this conversation.
+- The agent panel's box takes several lines: `ctrl+j` or `alt+enter` adds a line, `enter`
+  sends, and a paste keeps all its lines. Text selected with the mouse anywhere in the
+  conversation, answers and code blocks included, is copied with `ctrl+c` (with nothing
+  selected, `ctrl+c` still stops the agent). `:agent copy` copies the agent's last answer and
+  `:agent copy code` its last code block. Typing `/` lists the commands, gpython's and the
+  agent's own, with what each does; `tab` fills one in.
 - `gpython mcp`: the open notebook as tools for an agent in another terminal (Model Context
   Protocol). Type `:agent link` in gpython, then `claude mcp add gpython -- gpython mcp`.
 - `ctrl+shift+enter` splits a cell: the lines below the cursor line move to a new cell under
