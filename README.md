@@ -17,14 +17,18 @@ cells know which variables they define and use, and runs follow that graph.
 
 ## Performance
 
-![gpy vs JupyterLab vs marimo: warm-up, run-all scaling, memory](docs/benchmarks/warmup_scaling.png)
+![Launch to last cell, divided by the same cells back to back with no tool](docs/benchmarks/nbbench/slowdown_s.png)
 
-On a MacBook (Apple M3 Max), mean of 3 runs:
-- **On screen:** gpy in 0.3 s, against 1.1 s for JupyterLab's server and 0.4 s for marimo's.
-- **Run all 500 cells:** gpy in 1.2 s, against 2.6 s for JupyterLab and 2.9 s for marimo.
-- **Memory:** gpy uses the least at every notebook size.
+Measured with [nbbench](https://github.com/NISH1001/nbbench), a tool-neutral benchmark: 21 workloads (numpy, pandas, scikit-learn, disk, network, text, images, plots), each run as a notebook of 10 and 100 cells in every tool, 3 runs, on a MacBook (Apple M3 Max). Means over the 100-cell notebooks:
 
-JupyterLab and marimo are timed without their browser, so their real numbers are higher. `./scripts/eval.sh` reruns the whole comparison and redraws the chart. Its files and conditions are in [`docs/benchmarks/`](docs/benchmarks/), and how gpython got here is in [`docs/optimizations.md`](docs/optimizations.md).
+| | gpy | marimo | JupyterLab |
+|---|---|---|---|
+| ready | 0.29 s | 0.46 s | 1.05 s |
+| tool cost per cell | 0.34 ms | 0.79 ms | 2.1 ms |
+| launch → last cell | 2.24 s | 2.38 s | 2.95 s |
+| memory | 272 MB | 264 MB | 261 MB |
+
+gpy's concurrent mode overlaps independent cells: 100 numpy matmul cells finish in 1.43 s, against 1.90 s run one after another. JupyterLab and marimo are driven without their browser, so their real numbers are higher. Every number, figure and condition is in [nbbench's results](https://github.com/NISH1001/nbbench/tree/main/results/2026-11-28-dev-gpy-main), and [its README](https://github.com/NISH1001/nbbench#readme) shows how to rerun it.
 
 ## Install
 
