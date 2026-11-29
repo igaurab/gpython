@@ -439,6 +439,34 @@ def test_ctrl_o_shows_and_hides_the_folded_steps_of_every_turn(tmp_path):
     ui(tmp_path, test, steps="fold")
 
 
+def test_ctrl_o_keeps_the_text_being_read_in_place_and_the_end_at_the_end(tmp_path):
+    async def test(app, pilot):
+        panel = await open_panel(app, pilot)
+        for _ in range(8):
+            await ask(pilot, panel, "tool")
+            await ask(pilot, panel, "md")
+        await pilot.pause()
+        log = panel.log_box
+        assert log.scroll_y == log.max_scroll_y
+        await pilot.press("ctrl+o")
+        await pilot.pause()
+        assert log.scroll_y == log.max_scroll_y
+        log.scroll_to(y=log.max_scroll_y // 2, animate=False)
+        await pilot.pause()
+
+        def top_entry():
+            entry = next(e for e in panel.entries if not e.folded and e.widget.region.bottom > log.region.y)
+            return entry, entry.widget.region.y
+
+        for _ in range(2):
+            before = top_entry()
+            await pilot.press("ctrl+o")
+            await pilot.pause()
+            assert (before[0], before[0].widget.region.y) == before and log.scroll_y < log.max_scroll_y
+
+    ui(tmp_path, test, steps="fold")
+
+
 def test_hidden_steps_never_show_and_a_bad_mode_is_fold(tmp_path):
     async def test(app, pilot):
         panel = await open_panel(app, pilot)

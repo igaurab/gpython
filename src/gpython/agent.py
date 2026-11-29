@@ -89,14 +89,18 @@ class Entry:
 
 class EntryView(Static):
     """An entry drawn as plain styled text at the panel's width. Textual selects and copies
-    only text, not Rich renderables such as Markdown, so the mouse can now take any of it."""
+    only text, not Rich renderables such as Markdown, so the mouse can now take any of it.
+    The drawn text is kept until the entry changes or the width does (ctrl+o shows and hides
+    entries without drawing them again)."""
 
     def __init__(self, entry: Entry) -> None:
         super().__init__(classes=f"agent-entry agent-{entry.kind}")
         self.entry = entry
         self._width = 0
+        self._drawn: tuple[int, Text] | None = None
 
     def redraw(self) -> None:
+        self._drawn = None
         self.refresh(layout=True)
 
     def get_content_height(self, container, viewport, width: int) -> int:
@@ -104,7 +108,10 @@ class EntryView(Static):
         return super().get_content_height(container, viewport, width)
 
     def render(self) -> Text:
-        return flat_text(self.entry.renderable(), self._width or self.content_size.width or 80, self.app.console)
+        width = self._width or self.content_size.width or 80
+        if self._drawn is None or self._drawn[0] != width:
+            self._drawn = (width, flat_text(self.entry.renderable(), width, self.app.console))
+        return self._drawn[1]
 
 
 def flat_text(renderable, width: int, console) -> Text:
@@ -634,14 +641,23 @@ class AgentPanel(Vertical, acp.Listener):
         self._insert_note(self.entries.index(folded[0]), steps_summary(folded))
 
     def toggle_steps(self) -> None:
-        """ctrl+o: show or hide the folded tool calls and thoughts of every turn."""
+        """ctrl+o: show or hide the folded tool calls and thoughts of every turn, in one paint.
+        At the end of the conversation the view stays at the end; elsewhere the entry at the top
+        of the view stays where it is on screen, so the text being read does not jump."""
         self.steps_open = not self.steps_open
+        log = self.log_box
         at_end = self._at_end()
-        for entry in self.entries:
-            if entry.folded:
-                entry.widget.display = self.steps_open
-        if at_end:
-            self.call_after_refresh(self.log_box.scroll_end, animate=False)
+        anchor = next((e for e in self.entries if not e.folded and e.widget.region.bottom > log.region.y), None)
+        offset = anchor.widget.region.y - log.region.y if anchor is not None else 0
+        with self.app.batch_update():
+            for entry in self.entries:
+                if entry.folded:
+                    entry.widget.display = self.steps_open
+            self.screen._refresh_layout()
+            if at_end:
+                log.scroll_to(y=log.max_scroll_y, animate=False, immediate=True)
+            elif anchor is not None:
+                log.scroll_to(y=log.scroll_y + anchor.widget.region.y - log.region.y - offset, animate=False, immediate=True)
 
     def _folds(self, entry: Entry) -> bool:
         return not entry.folded and entry.turn == self._turn_number and self.step_modes.get(entry.kind) == "fold"
