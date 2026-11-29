@@ -28,7 +28,7 @@ Measured with [nbbench](https://github.com/NISH1001/nbbench), a tool-neutral ben
 | launch → last cell | 2.24 s | 2.38 s | 2.95 s |
 | memory | 272 MB | 264 MB | 261 MB |
 
-gpy's concurrent mode overlaps independent cells: 100 numpy matmul cells finish in 1.43 s, against 1.90 s run one after another. JupyterLab and marimo are driven without their browser, so their real numbers are higher. Every number, figure and condition is in [nbbench's results](https://github.com/NISH1001/nbbench/tree/main/results/2026-11-28-dev-gpy-main), and [its README](https://github.com/NISH1001/nbbench#readme) shows how to rerun it.
+gpy's concurrent mode overlaps independent cells: 100 numpy matmul cells finish in 1.43 s, against 1.90 s run one after another. JupyterLab and marimo are driven without their browser, so their real numbers are higher. Every number, figure and condition is in [nbbench's results](https://github.com/NISH1001/nbbench/tree/main/results/2026-11-28-dev-gpy-main), and [its README](https://github.com/NISH1001/nbbench#readme) shows how to rerun it. How gpython got here is in [`docs/optimizations.md`](docs/optimizations.md).
 
 ## Install
 
