@@ -6,8 +6,6 @@ import shlex
 import sys
 from pathlib import Path
 
-from textual.widgets import Input
-
 from gpython import agentlink, agents, config, notebook
 from gpython.agent import AgentPanel, ModelPicker, diff_picture, tool_picture
 from gpython.app import GPython
@@ -65,7 +63,7 @@ def drawn(renderable, width: int = 60) -> str:
 
 
 def shown(panel) -> list[tuple[str, str]]:
-    return [(entry.kind, entry.text) for entry in panel.entries]
+    return [(entry.kind, entry.text) for entry in panel.entries if entry.widget.display]
 
 
 def test_agent_opens_the_panel_starts_the_agent_and_takes_the_focus(tmp_path):
@@ -404,17 +402,67 @@ def test_folded_steps_show_while_the_agent_works_and_leave_one_line_after(tmp_pa
     async def test(app, pilot):
         panel = await open_panel(app, pilot)
         await ask(pilot, panel, "echo hello")
-        assert shown(panel) == [("user", "echo hello"), ("agent", "hello")]
+        assert shown(panel) == [("user", "echo hello"), ("note", "thought  (ctrl+o)"), ("agent", "hello")]
         await ask(pilot, panel, "tool")
         await pilot.pause()
-        assert shown(panel)[2:] == [("user", "tool"), ("note", "1 tool call"), ("agent", "edited")]
-        assert len(panel.log_box.children) == len(panel.entries) == 5
+        assert shown(panel)[3:] == [("user", "tool"), ("note", "1 tool call  (ctrl+o)"), ("agent", "edited")]
+        assert len(panel.log_box.children) == len(panel.entries) == 8
         panel.input.value = "ask"
         await pilot.press("enter")
         await until(pilot, lambda: panel.waiting_permission is not None)
         await pilot.press("1")
         await until(pilot, lambda: panel.state == "ready")
         assert panel.entries[-2].kind == "permission"
+
+    ui(tmp_path, test, steps="fold")
+
+
+def test_ctrl_o_shows_and_hides_the_folded_steps_of_every_turn(tmp_path):
+    async def test(app, pilot):
+        panel = await open_panel(app, pilot)
+        await ask(pilot, panel, "echo hello")
+        await ask(pilot, panel, "tool")
+        await pilot.pause()
+        folded = [("user", "echo hello"), ("note", "thought  (ctrl+o)"), ("agent", "hello"),
+                  ("user", "tool"), ("note", "1 tool call  (ctrl+o)"), ("agent", "edited")]
+        assert shown(panel) == folded
+        await pilot.press("ctrl+o")
+        await pilot.pause()
+        assert shown(panel) == folded[:2] + [("thought", "thinking about it")] + folded[2:5] + [("tool", "")] + folded[5:]
+        assert app.focused is panel.input and len(app.pane.states) == 3
+        await ask(pilot, panel, "echo again")
+        assert ("thought", "thinking about it") in shown(panel)[-3:]
+        await pilot.press("ctrl+o")
+        await pilot.pause()
+        assert [kind for kind, _ in shown(panel)] == ["user", "note", "agent"] * 3
+
+    ui(tmp_path, test, steps="fold")
+
+
+def test_ctrl_o_keeps_the_text_being_read_in_place_and_the_end_at_the_end(tmp_path):
+    async def test(app, pilot):
+        panel = await open_panel(app, pilot)
+        for _ in range(8):
+            await ask(pilot, panel, "tool")
+            await ask(pilot, panel, "md")
+        await pilot.pause()
+        log = panel.log_box
+        assert log.scroll_y == log.max_scroll_y
+        await pilot.press("ctrl+o")
+        await pilot.pause()
+        assert log.scroll_y == log.max_scroll_y
+        log.scroll_to(y=log.max_scroll_y // 2, animate=False)
+        await pilot.pause()
+
+        def top_entry():
+            entry = next(e for e in panel.entries if not e.folded and e.widget.region.bottom > log.region.y)
+            return entry, entry.widget.region.y
+
+        for _ in range(2):
+            before = top_entry()
+            await pilot.press("ctrl+o")
+            await pilot.pause()
+            assert (before[0], before[0].widget.region.y) == before and log.scroll_y < log.max_scroll_y
 
     ui(tmp_path, test, steps="fold")
 
@@ -451,6 +499,106 @@ def test_agent_default_and_the_step_modes_are_set_with_the_command_and_saved(tmp
 
     ui(tmp_path, test)
     assert agents.default_name({"agent.default": "pi"}) == "pi"
+
+
+def clipboard_of(app) -> list[str]:
+    copied: list[str] = []
+    app.copy_to_clipboard = copied.append
+    return copied
+
+
+def test_the_box_takes_several_lines_and_a_paste_keeps_them_all(tmp_path):
+    async def test(app, pilot):
+        from textual import events
+
+        panel = await open_panel(app, pilot)
+        height = panel.input.size.height
+        await pilot.press("e", "c", "h", "o", "space", "a", "ctrl+j", "b")
+        await pilot.pause()
+        assert panel.input.value == "echo a\nb" and panel.state == "ready"
+        assert panel.input.size.height == height + 1
+        app.post_message(events.Paste("\nc = 1\nd = 2"))
+        await pilot.pause()
+        assert panel.input.value == "echo a\nb\nc = 1\nd = 2"
+        await pilot.press("enter")
+        await until(pilot, lambda: panel.state == "ready" and panel.entries[-1].kind == "agent")
+        panel.flush()
+        assert [e.text for e in panel.entries if e.kind == "user"] == ["echo a\nb\nc = 1\nd = 2"]
+        assert panel.entries[-1].text == "a\nb\nc = 1\nd = 2"
+        assert panel.input.value == "" and panel.input.size.height == height
+
+    ui(tmp_path, test)
+
+
+def test_the_mouse_selects_an_answer_and_ctrl_c_copies_it_else_stops(tmp_path):
+    async def test(app, pilot):
+        panel = await open_panel(app, pilot)
+        copied = clipboard_of(app)
+        await ask(pilot, panel, "md")
+        await pilot.pause()
+        reply = panel.entries[-1].widget
+        await pilot.mouse_down(reply, offset=(0, 0))
+        await pilot.hover(reply, offset=(20, reply.size.height - 1))
+        await pilot.mouse_up(reply, offset=(20, reply.size.height - 1))
+        await pilot.pause()
+        assert app.focused is panel.input and reply in app.screen.selections
+        await pilot.press("ctrl+c")
+        await pilot.pause()
+        assert len(copied) == 1 and "Use numpy:" in copied[0] and "import numpy as np" in copied[0]
+        assert "**" not in copied[0] and panel.state == "ready"
+        app.screen.clear_selection()
+        panel.input.value = "wait"
+        await pilot.press("enter")
+        await until(pilot, lambda: panel.state == "working" and panel.session.prompting)
+        await pilot.press("ctrl+c")
+        await until(pilot, lambda: panel.state == "ready")
+        assert len(copied) == 1 and panel.entries[-1].text == "Stopped."
+
+    ui(tmp_path, test)
+
+
+def test_agent_copy_takes_the_last_answer_or_its_last_code_block(tmp_path):
+    async def test(app, pilot):
+        panel = await open_panel(app, pilot)
+        copied = clipboard_of(app)
+        await app._ex_agent("copy")
+        assert copied == []
+        await ask(pilot, panel, "md")
+        await app._ex_agent("copy")
+        await app._ex_agent("copy code")
+        assert copied[0].startswith("Use **numpy**:") and copied[1] == "[1, 1, 1]"
+        await ask(pilot, panel, "echo plain words")
+        await app._ex_agent("copy code")
+        assert len(copied) == 2
+
+    ui(tmp_path, test)
+
+
+def test_slash_lists_gpythons_and_the_agents_commands_and_tab_fills_one_in(tmp_path):
+    async def test(app, pilot):
+        panel = await open_panel(app, pilot)
+        await until(pilot, lambda: panel.commands)
+        assert panel.commands == {"review": "Review the notebook", "init": "Write AGENTS.md"}
+        assert not panel.popup.display
+        await pilot.press("slash")
+        await pilot.pause()
+        assert panel.popup.display and panel._choices == ["model", "models", "review", "init"]
+        assert panel.popup.region.bottom <= panel.input.region.y
+        await pilot.press("r")
+        await pilot.pause()
+        assert panel._choices == ["review"]
+        await pilot.press("tab")
+        await pilot.pause()
+        assert panel.input.value == "/review " and not panel.popup.display and app.focused is panel.input
+        await pilot.press("x", "enter")
+        await until(pilot, lambda: panel.state == "ready" and panel.entries[-1].kind == "agent")
+        panel.flush()
+        assert panel.entries[-1].text.startswith("context: /review x")
+        await pilot.press("slash", "m", "down", "escape")
+        await pilot.pause()
+        assert not panel.popup.display and panel.input.value == "/m" and app.focused is panel.input
+
+    ui(tmp_path, test, agent=f"{FAKE} --commands")
 
 
 def test_the_panel_is_not_imported_at_start_up():
