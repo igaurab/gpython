@@ -45,7 +45,7 @@ STOP_NOTES = {
     "max_turn_requests": "The agent stopped: it reached its limit of steps for one turn.",
     "refusal": "The agent refused this request.",
 }
-AGENT_KEYS = "⏎ send · ^j new line · / commands · ^c stop · esc back"
+AGENT_KEYS = "⏎ send · ^j line · / cmds · ^o steps · ^c stop · esc back"
 PERMISSION_KEYS = "press the number · esc refuse"
 INPUT_ROWS = 8
 POPUP_ROWS = 8
@@ -63,6 +63,7 @@ class Entry:
         self.widget = EntryView(self)
         self.dirty = True
         self.shown = True
+        self.folded = False
         self.turn = 0
 
     def renderable(self):
@@ -219,6 +220,7 @@ class AgentInput(TextArea):
     BINDINGS = [
         Binding("ctrl+c", "stop_or_copy", show=False, priority=True),
         Binding("super+c", "copy_selection", show=False, priority=True),
+        Binding("ctrl+o", "toggle_steps", show=False, priority=True),
         Binding("pageup", "scroll_log(-1)", show=False),
         Binding("pagedown", "scroll_log(1)", show=False),
     ]
@@ -309,6 +311,9 @@ class AgentInput(TextArea):
         self.app.copy_to_clipboard(text)
         self.app.notify(f"Copied {len(text)} characters")
         return True
+
+    def action_toggle_steps(self) -> None:
+        self.panel.toggle_steps()
 
     def action_scroll_log(self, step: int) -> None:
         log = self.panel.log_box
@@ -462,6 +467,7 @@ class AgentPanel(Vertical, acp.Listener):
         self.popup = OptionList(classes="agent-commands")
         self.commands: dict[str, str] = {}
         self._choices: list[str] = []
+        self.steps_open = False
         self.keys = Static(AGENT_KEYS, classes="agent-keys")
 
     def compose(self) -> ComposeResult:
@@ -616,22 +622,29 @@ class AgentPanel(Vertical, acp.Listener):
             self.log_box.scroll_end(animate=False)
 
     def fold_turn(self) -> None:
-        """The turn is over: its tool calls and thoughts leave the conversation when their mode
-        is fold (`[agent] tools`, `thoughts`), and one line says how many calls there were."""
+        """The turn is over: its tool calls and thoughts step out of the conversation when their
+        mode is fold (`[agent] tools`, `thoughts`), and one line says what there was. They are
+        kept, hidden: ctrl+o shows them again."""
         folded = [e for e in self.entries if self._folds(e)]
         if not folded:
             return
-        at = self.entries.index(folded[0])
-        self.entries = [e for e in self.entries if not self._folds(e)]
         for entry in folded:
-            entry.shown = False
-            entry.widget.remove()
-        summary = calls_summary([e.data for e in folded if e.kind == "tool"])
-        if summary:
-            self._insert_note(at, summary)
+            entry.folded = True
+            entry.widget.display = self.steps_open
+        self._insert_note(self.entries.index(folded[0]), steps_summary(folded))
+
+    def toggle_steps(self) -> None:
+        """ctrl+o: show or hide the folded tool calls and thoughts of every turn."""
+        self.steps_open = not self.steps_open
+        at_end = self._at_end()
+        for entry in self.entries:
+            if entry.folded:
+                entry.widget.display = self.steps_open
+        if at_end:
+            self.call_after_refresh(self.log_box.scroll_end, animate=False)
 
     def _folds(self, entry: Entry) -> bool:
-        return entry.turn == self._turn_number and self.step_modes.get(entry.kind) == "fold"
+        return not entry.folded and entry.turn == self._turn_number and self.step_modes.get(entry.kind) == "fold"
 
     def _insert_note(self, at: int, text: str) -> None:
         """A note at position `at` of the conversation, not at its end."""
@@ -933,6 +946,14 @@ def model_named(models: list[acp.Model], wanted: str) -> acp.Model | None:
     exact = [m for m in models if low in (m.value.lower(), m.name.lower())]
     partial = [m for m in models if low in m.value.lower() or low in m.name.lower()]
     return next(iter(exact + partial), None)
+
+
+def steps_summary(folded: list[Entry]) -> str:
+    """The line that stands for a turn's folded steps: its tool calls, whether it thought, and the key that shows them."""
+    parts = [calls_summary([e.data for e in folded if e.kind == "tool"])]
+    if any(e.kind == "thought" for e in folded):
+        parts.append("thought")
+    return " · ".join(part for part in parts if part) + "  (ctrl+o)"
 
 
 def calls_summary(calls: list[dict]) -> str:

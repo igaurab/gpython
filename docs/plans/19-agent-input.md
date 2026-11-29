@@ -39,6 +39,7 @@ slash commands. Only `agent.py` changes (and its tests); `app.py` gets one ex su
 - Box: `TextArea`, enter sends, ctrl+j / alt+enter / shift+enter new line, grows to 8 rows.
 - ctrl+c copies a selection (transcript or box), else stops; super+c copies. `:agent copy [code]`.
 - `/` lists gpython's and the agent's commands (`available_commands_update`); tab or enter fills in.
+- ctrl+o shows / hides folded steps of every turn (kept hidden, not removed); the fold line says "thought" too.
 - Tests: `tests/test_agent_panel.py` (paste, drag + ctrl+c, `:agent copy`, slash list). Bench unchanged.
 
 ## Found, not fixed

@@ -63,7 +63,7 @@ def drawn(renderable, width: int = 60) -> str:
 
 
 def shown(panel) -> list[tuple[str, str]]:
-    return [(entry.kind, entry.text) for entry in panel.entries]
+    return [(entry.kind, entry.text) for entry in panel.entries if entry.widget.display]
 
 
 def test_agent_opens_the_panel_starts_the_agent_and_takes_the_focus(tmp_path):
@@ -402,17 +402,39 @@ def test_folded_steps_show_while_the_agent_works_and_leave_one_line_after(tmp_pa
     async def test(app, pilot):
         panel = await open_panel(app, pilot)
         await ask(pilot, panel, "echo hello")
-        assert shown(panel) == [("user", "echo hello"), ("agent", "hello")]
+        assert shown(panel) == [("user", "echo hello"), ("note", "thought  (ctrl+o)"), ("agent", "hello")]
         await ask(pilot, panel, "tool")
         await pilot.pause()
-        assert shown(panel)[2:] == [("user", "tool"), ("note", "1 tool call"), ("agent", "edited")]
-        assert len(panel.log_box.children) == len(panel.entries) == 5
+        assert shown(panel)[3:] == [("user", "tool"), ("note", "1 tool call  (ctrl+o)"), ("agent", "edited")]
+        assert len(panel.log_box.children) == len(panel.entries) == 8
         panel.input.value = "ask"
         await pilot.press("enter")
         await until(pilot, lambda: panel.waiting_permission is not None)
         await pilot.press("1")
         await until(pilot, lambda: panel.state == "ready")
         assert panel.entries[-2].kind == "permission"
+
+    ui(tmp_path, test, steps="fold")
+
+
+def test_ctrl_o_shows_and_hides_the_folded_steps_of_every_turn(tmp_path):
+    async def test(app, pilot):
+        panel = await open_panel(app, pilot)
+        await ask(pilot, panel, "echo hello")
+        await ask(pilot, panel, "tool")
+        await pilot.pause()
+        folded = [("user", "echo hello"), ("note", "thought  (ctrl+o)"), ("agent", "hello"),
+                  ("user", "tool"), ("note", "1 tool call  (ctrl+o)"), ("agent", "edited")]
+        assert shown(panel) == folded
+        await pilot.press("ctrl+o")
+        await pilot.pause()
+        assert shown(panel) == folded[:2] + [("thought", "thinking about it")] + folded[2:5] + [("tool", "")] + folded[5:]
+        assert app.focused is panel.input and len(app.pane.states) == 3
+        await ask(pilot, panel, "echo again")
+        assert ("thought", "thinking about it") in shown(panel)[-3:]
+        await pilot.press("ctrl+o")
+        await pilot.pause()
+        assert [kind for kind, _ in shown(panel)] == ["user", "note", "agent"] * 3
 
     ui(tmp_path, test, steps="fold")
 

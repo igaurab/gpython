@@ -208,6 +208,7 @@ KEYMAP: list[tuple[str, str, str]] = [
     ("agent", "/", "At the start of the box: the commands, gpython's (/model) and the agent's own, with what they do. up / down choose, tab or enter fills it in"),
     ("agent", "ctrl+c", "Copy the text selected with the mouse (in the conversation or the box); with nothing selected, stop the agent's turn. cmd+c copies too"),
     ("agent", "1 - 9", "Answer the agent's question about permission with that choice; escape or n refuses"),
+    ("agent", "ctrl+o", "Show / hide the tool calls and thoughts of every turn (folded into one line when the turn ends)"),
     ("agent", "pageup / pagedown", "Scroll the conversation"),
     ("agent", "mouse", "Drag the left edge of the panel to make it wider or narrower; gpython keeps the width"),
     ("agent", "escape", "Back to the notebook; the panel and the conversation stay (:agent hide hides it)"),

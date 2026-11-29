@@ -33,6 +33,9 @@ this file as its notes.
   selected, `ctrl+c` still stops the agent). `:agent copy` copies the agent's last answer and
   `:agent copy code` its last code block. Typing `/` lists the commands, gpython's and the
   agent's own, with what each does; `tab` fills one in.
+- `ctrl+o` in the agent panel shows the tool calls and thoughts that folded away when each
+  turn ended, and hides them again. The line left in their place now also says when the
+  agent thought.
 - `gpython mcp`: the open notebook as tools for an agent in another terminal (Model Context
   Protocol). Type `:agent link` in gpython, then `claude mcp add gpython -- gpython mcp`.
 - `ctrl+shift+enter` splits a cell: the lines below the cursor line move to a new cell under
