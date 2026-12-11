@@ -32,7 +32,12 @@ open notebook, on the live kernel. gpython has one panel and no code for any one
 `graph` (defines / uses / mutates, depends on, used by), `input_reply` (answers `input()`),
 `undo`, `redo`, `changes` (diff since a mark), `cell_output` (one cell's output by lines, by
 search, one picture), `debug` (postmortem as data; start, next, step, out, continue, locals,
-stop) (21-agent-tools.md), `experiments` (list, show, note, clear: the log of what agents ran
+stop) (21-agent-tools.md), `notebook_overview` (all cells in one short answer, text or json),
+`run_status`, `run_wait` (follow a `cells_run` started with `background`), `notebook_open`,
+`notebook_close`, `cell_move`, `cells_edit` (many edits, all or none), `package_install`,
+`environment` (list, switch), `dataframe` (schema, head, tail, sample, describe, filter,
+value_counts), `memory` (variables by size, cells by run time) (26-agent-lifecycle-data.md).
+`experiments` (list, show, note, clear: the log of what agents ran
 and changed, 23-experiment-log.md). Every call passes the permission mode first
 (24-permissions.md). Cells are named by header
 number. Answers are text; plots come back as PNG blocks (4 per answer). Output is clipped to

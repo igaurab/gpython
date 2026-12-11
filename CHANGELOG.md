@@ -9,6 +9,27 @@ this file as its notes.
 ## [Unreleased]
 
 ### Added
+- The whole notebook in one answer for an agent: `notebook_overview` gives per cell the number,
+  kind, state, run time, source (all of it, or the first 3 lines), one line of the output, the
+  names it defines and uses and a checkpoint mark, as text or JSON.
+- Long runs for agents. `cells_run` with `background` answers at once with a run id;
+  `run_status` says which cells are done, failed, running and queued and shows the last lines
+  the running cell printed; `run_wait` waits for the end, or with `until: "output"` for new
+  output, and answers with only what is new since the last call. A run that waits for input
+  or pauses in the debugger says so. A `cells_run` that passes its timeout names its run id.
+- Agents open and close notebooks: `notebook_open` opens a file with a kernel of its own, or
+  makes a new one with `create`; `notebook_close` stops its kernel, and refuses unsaved
+  changes unless `save` or `discard` is given. `cell_move` moves a cell like `J` and `K` do,
+  on the undo timeline. `cells_edit` applies several edits in one call, or none when one of
+  them does not fit.
+- Agents install packages and switch environments: `package_install` installs into the
+  kernel's environment (`uv pip install`, or `uv sync` when the project declares the package)
+  and says if the kernel must restart; `environment` lists the environments gpython found and
+  runs the kernel in another one.
+- Data tools for agents, computed inside the kernel. `dataframe` shows a pandas or polars
+  DataFrame without printing it: `schema`, `head`, `tail`, `sample`, `describe`, `filter` with a
+  query, `value_counts`. `memory` lists the variables by size with the cell that defines each,
+  the kernel process's memory and the cells by run time.
 - The experiment log keeps what agents did to a notebook. Each run, edit and `python_eval` an
   agent makes is one entry: the time, the agent's name, the cell's source and output at that
   moment, its pictures, and for an edit the text before and after. So when an agent runs one

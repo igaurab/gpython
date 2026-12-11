@@ -52,9 +52,26 @@ TOOLS: dict[str, str | dict[str, str]] = {
         "continue": "run", "locals": "read", "stop": "run",
     },
     "experiments": {"list": "read", "show": "read", "note": "read", "clear": "edit"},
+    "notebook_overview": "read",
+    "run_status": "read",
+    "run_wait": "read",
+    "notebook_open": "edit",
+    "notebook_close": "edit",
+    "cell_move": "edit",
+    "cells_edit": "edit",
+    "package_install": "run",
+    "environment": {"list": "read", "switch": "run"},
+    "dataframe": {
+        "schema": "read", "head": "read", "tail": "read", "describe": "read", "sample": "read",
+        "value_counts": "read", "filter": "run",
+    },
+    "memory": "read",
 }
 
-DESTRUCTIVE = {("cell_delete", ""), ("kernel", "restart"), ("checkpoint", "delete"), ("experiments", "clear")}
+DESTRUCTIVE = {
+    ("cell_delete", ""), ("kernel", "restart"), ("checkpoint", "delete"), ("experiments", "clear"),
+    ("notebook_close", ""), ("environment", "switch"),
+}
 
 WHAT = {"edit": "change the notebook", "run": "run code or touch the kernel"}
 

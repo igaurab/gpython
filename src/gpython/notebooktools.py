@@ -42,8 +42,11 @@ INSTRUCTIONS = (
     "Before you change a cell that others build on, graph shows which cells use what it defines. "
     "A cell that calls input() waits: answer it with input_reply. "
     "When a cell fails and the traceback is not enough, debug with action postmortem shows the variables where it failed. "
-    "When the user asks what you changed, changes shows it; undo takes a change back."
-    " When you finish a piece of work, leave a short summary with experiments, action note: the user reads the log of what you ran."
+    "When the user asks what you changed, changes shows it; undo takes a change back. "
+    "For a notebook you do not know, start with notebook_overview. "
+    "Run long cells with cells_run and background true, then follow them with run_wait. "
+    "Look at a DataFrame with the dataframe tool, not by printing it. "
+    "When you finish a piece of work, leave a short summary with experiments, action note: the user reads the log of what you ran."
 )
 
 
@@ -88,6 +91,7 @@ SPECS = [
         {
             "cells": {"type": "string", "description": 'Cell numbers, "all" or "stale".'},
             "timeout": {"type": "number", "description": f"Seconds to wait (default {RUN_TIMEOUT}). The run goes on after that; read the cells later."},
+            "background": {"type": "boolean", "description": "Do not wait: answer at once with a run id for run_status and run_wait. For cells that run long."},
         },
         ("cells",),
     ),
@@ -188,6 +192,116 @@ SPECS = [
             "text": {"type": "string", "description": "For note: the note."},
         },
         ("action",),
+    ),
+    _tool(
+        "notebook_overview",
+        "The whole notebook in one short answer: per cell its number, kind, state (ok, error, out of date, not run), "
+        "run time, source, one line of its output, the names it defines and uses, and a checkpoint mark. The first "
+        "call to make on a notebook you do not know; cells_read gives one cell's full output.",
+        {
+            "cells": CELLS,
+            "sources": {"type": "string", "enum": ["full", "head"], "description": "full (default), or head: the first 3 lines of each cell and how many more it has."},
+            "outputs": {"type": "string", "enum": ["none", "short", "full"], "description": "short (default): the first line (for an error the last), `+N lines`, `picture`. full: the text, long ones clipped."},
+            "format": {"type": "string", "enum": ["text", "json"], "description": "text (default) or json."},
+        },
+    ),
+    _tool(
+        "run_status",
+        "Where a run started by cells_run is: which cells are done, failed, running, queued, the time so far, and "
+        "the last lines the running cell printed. Says when a cell waits for input or the debugger paused the run.",
+        {"run": {"type": "string", "description": 'Run id as cells_run gave it, "r3". Leave out for the newest run of the notebook.'}},
+    ),
+    _tool(
+        "run_wait",
+        "Wait for a run, then answer like run_status with only the output that is new since the last run_wait. "
+        "`until` \"end\" (default) waits for the run to end; \"output\" answers as soon as a cell printed something "
+        "new, which follows a training loop without reading everything again. Answers at once when a cell asks for "
+        "input or the debugger pauses.",
+        {
+            "run": {"type": "string", "description": 'Run id, "r3". Leave out for the newest run of the notebook.'},
+            "until": {"type": "string", "enum": ["end", "output"]},
+            "timeout": {"type": "number", "description": f"Seconds to wait at most (default {RUN_TIMEOUT}). The run goes on after that."},
+        },
+    ),
+    _tool(
+        "notebook_open",
+        "Open a notebook file (.py or .ipynb) in the running gpython, with a kernel of its own, or with `create` "
+        "make a new empty one at `path` (refused when the file exists). Answers with the name to pass as `notebook` "
+        "to the other tools. The active notebook stays the same.",
+        {"path": {"type": "string", "description": "The file. A relative path starts at the folder gpython runs in."}, "create": {"type": "boolean"}},
+        ("path",),
+    ),
+    _tool(
+        "notebook_close",
+        "Close an open notebook and stop its kernel. Refused when it has unsaved changes, unless `save` (save them "
+        "first) or `discard` (lose them) is true. With no window, the last open notebook stays.",
+        {"save": {"type": "boolean"}, "discard": {"type": "boolean"}},
+        ("notebook",),
+    ),
+    _tool(
+        "cell_move",
+        "Move one cell to after cell number `after` (0 puts it first); both numbers are those before the move. "
+        "The same as a move by hand: the cells between get new numbers, run states are kept, undo takes it back.",
+        {"cell": CELL, "after": {"type": "integer"}},
+        ("cell", "after"),
+    ),
+    _tool(
+        "cells_edit",
+        "Change several cells in one call. Each edit is like cell_edit: `cell` with `source` (the whole new text), "
+        "or with `old` and `new` (one exact piece that occurs once). All edits are checked first; if one does "
+        "not fit, nothing changes and the answer says which one.",
+        {
+            "edits": {
+                "type": "array", "minItems": 1,
+                "items": {
+                    "type": "object",
+                    "properties": {"cell": CELL, "source": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}},
+                    "required": ["cell"],
+                },
+            },
+        },
+        ("edits",),
+    ),
+    _tool(
+        "package_install",
+        "Install packages into the environment the notebook's kernel runs in (uv pip install, or uv sync when the "
+        "kernel's uv project declares them), and wait. Answers with the installer's last lines and whether the "
+        "kernel must restart to see them.",
+        {"packages": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": 'Names as pip takes them: "pandas", "scikit-learn>=1.5".'}},
+        ("packages",),
+    ),
+    _tool(
+        "environment",
+        "The Python environments gpython found for the notebook (`list`), or run the kernel in another one "
+        "(`switch` with `name`). A switch starts a fresh kernel: all variables are lost.",
+        {
+            "action": {"type": "string", "enum": ["list", "switch"]},
+            "name": {"type": "string", "description": "For switch: a name from the list, or the path of a python or of an environment's folder."},
+        },
+        ("action",),
+    ),
+    _tool(
+        "dataframe",
+        "Look at a pandas or polars DataFrame (or Series) in the kernel without printing it. `schema`: each column "
+        "with dtype, non-null count, memory and example values. `head`, `tail`, `sample`: `n` rows as a text table. "
+        "`describe`: the statistics. `filter`: the rows where `query` holds (pandas: DataFrame.query syntax; polars: "
+        "a SQL condition) and how many match. `value_counts`: the most frequent values of one `column`.",
+        {
+            "name": {"type": "string", "description": "The variable's name."},
+            "action": {"type": "string", "enum": ["schema", "head", "tail", "describe", "sample", "filter", "value_counts"]},
+            "n": {"type": "integer", "description": "Rows to show (default 10, at most 100; value_counts: 20)."},
+            "columns": {"type": "array", "items": {"type": "string"}, "description": "Only these columns."},
+            "query": {"type": "string", "description": "For filter, for example: price > 100 and city == 'Oslo'."},
+            "column": {"type": "string", "description": "For value_counts."},
+        },
+        ("name", "action"),
+    ),
+    _tool(
+        "memory",
+        "Which variables are large and which cells are slow: the kernel process's memory, the variables by size "
+        "(DataFrames and arrays by their own byte count, lists and dicts with what they hold) with the cell that "
+        "defines each, and the cells by the time of their last run.",
+        {},
     ),
 ]
 
@@ -462,12 +576,21 @@ class NotebookTools:
         states = [s for s in states if s.kind == "code" and s.source.strip()]
         if not states:
             raise ToolError("These cells have no code to run")
-        return await self._run(pane, states, _seconds(arguments.get("timeout"), RUN_TIMEOUT))
+        self._must_be_free(pane)
+        from . import bgruns
 
-    async def _run(self, pane, states: list, timeout: float, lead: str = "") -> list[dict]:
+        followed = self._run_book().start(pane, states)
+        if arguments.get("background") is True:
+            return [text_block(bgruns.started_text(followed))]
+        answer = await self._run(pane, states, _seconds(arguments.get("timeout"), RUN_TIMEOUT), started=followed.future)
+        if not followed.done:
+            answer.append(text_block(f"This is run {followed.id}: run_wait waits for it and answers with its new output, run_status says where it is"))
+        return answer
+
+    async def _run(self, pane, states: list, timeout: float, lead: str = "", started: asyncio.Future | None = None) -> list[dict]:
         self._must_be_free(pane)
         before = {s.cid: s.exec_count for s in pane.states}
-        run = asyncio.ensure_future(pane.run_cells([s.cid for s in states]))
+        run = started or asyncio.ensure_future(pane.run_cells([s.cid for s in states]))
         ended = await self._settled(pane, timeout, run)
         if ended == "done" and run.exception() is not None:
             raise run.exception()
@@ -774,6 +897,139 @@ class NotebookTools:
             raise ToolError("This notebook has no file name yet. Ask the user to save it with :w NAME")
         pane.write_file()
         return f"Saved {pane.path}"
+
+    _runs = None
+
+    def _run_book(self):
+        """The runs agents follow (bgruns.py), made at the first run."""
+        if self._runs is None:
+            from .bgruns import RunBook
+
+            self._runs = RunBook()
+        return self._runs
+
+    def forget_runs(self, buffer) -> None:
+        if self._runs is not None:
+            self._runs.forget(buffer)
+
+    def _followed_run(self, arguments: dict):
+        """(pane, run) for run_status and run_wait: the run named by `run`, else the newest of the notebook."""
+        wanted = arguments.get("run")
+        pane = self._pane(arguments)
+        run = self._run_book().find(wanted, pane.buffer)
+        if run is None and wanted:
+            raise ToolError(f"No run {wanted}. Known runs: {self._run_book().known()}. Leave `run` out for the newest one")
+        if run is None:
+            raise ToolError(f"No run was started in {pane.name} yet. Start one with cells_run (with background true it answers at once)")
+        return run.pane, run
+
+    async def tool_run_status(self, arguments: dict) -> str:
+        from . import bgruns
+
+        pane, run = self._followed_run(arguments)
+        return bgruns.status_text(run, self._asking(pane), self._paused(pane) is not None, plain)
+
+    async def tool_run_wait(self, arguments: dict) -> str:
+        from . import bgruns
+
+        pane, run = self._followed_run(arguments)
+        until = arguments.get("until") or "end"
+        if until not in ("end", "output"):
+            raise ToolError('`until` must be "end" or "output"')
+        timeout = _seconds(arguments.get("timeout"), RUN_TIMEOUT)
+        in_time = await bgruns.wait(run, timeout, until, lambda: self._asking(pane), lambda: self._paused(pane), plain)
+        waited = "" if in_time else f"Waited {timeout:g} s; the run goes on. Call run_wait again, or stop it with the kernel tool (interrupt)"
+        return bgruns.news_text(run, self._asking(pane), self._paused(pane) is not None, plain, waited)
+
+    async def tool_notebook_overview(self, arguments: dict) -> str:
+        from .agenttools import CellView, overview, state_word
+        from .pane import needs_run
+
+        pane = self._pane(arguments)
+        sources, outputs, form = arguments.get("sources") or "full", arguments.get("outputs") or "short", arguments.get("format") or "text"
+        if sources not in ("full", "head") or outputs not in ("none", "short", "full") or form not in ("text", "json"):
+            raise ToolError('`sources` must be "full" or "head", `outputs` "none", "short" or "full", `format` "text" or "json"')
+        graph = pane.graph()
+        labels = {state.cid: state.label for state in pane.states}
+        asking = self._asking(pane)
+        views = []
+        for index in parse_cells(arguments.get("cells"), len(pane.states)):
+            state = pane.states[index]
+            code = state.kind == "code"
+            word = state_word(state.kind, state.status, bool(state.exec_count), needs_run(state))
+            if asking is not None and state.status == "running" and asking.where == state.label:
+                word = "waiting for input"
+            uses = [(name, labels.get(graph.owner.get(name, ""), "")) for name in sorted(graph.refs.get(state.cid, ()))]
+            views.append(CellView(
+                index + 1, state.kind, word, state.duration if code else None, state.source,
+                plain(state.output_text) if code and outputs != "none" else "", len(state.images) if code and outputs != "none" else 0,
+                sorted(graph.defs.get(state.cid, ())), uses, state.checkpoint is not None,
+            ))
+        return overview(pane.name, len(pane.states), views, sources, outputs, form)
+
+    async def tool_notebook_open(self, arguments: dict) -> str:
+        from . import lifecycle
+
+        return await lifecycle.open_notebook(self, arguments)
+
+    async def tool_notebook_close(self, arguments: dict) -> str:
+        from . import lifecycle
+
+        if not arguments.get("notebook"):
+            raise ToolError("`notebook` is needed: the path or file name of the notebook to close (the notebooks tool lists them)")
+        return await lifecycle.close_notebook(self, self._pane(arguments), arguments)
+
+    async def tool_cell_move(self, arguments: dict) -> str:
+        from . import lifecycle
+
+        pane = self._pane(arguments)
+        return lifecycle.move_cell(pane, self._state(pane, arguments), arguments.get("after"))
+
+    async def tool_cells_edit(self, arguments: dict) -> str:
+        from . import lifecycle
+
+        return await lifecycle.edit_cells(self, self._pane(arguments), arguments.get("edits"))
+
+    async def tool_package_install(self, arguments: dict) -> str:
+        from . import lifecycle
+
+        return await lifecycle.install_packages(self, self._pane(arguments), arguments.get("packages"))
+
+    async def tool_environment(self, arguments: dict) -> str:
+        from . import lifecycle
+
+        pane = self._pane(arguments)
+        action = arguments.get("action")
+        if action == "list":
+            return await lifecycle.list_environments(pane)
+        if action == "switch":
+            self._must_be_free(pane)
+            return await lifecycle.switch_environment(self, pane, arguments.get("name"))
+        raise ToolError("`action` must be list or switch")
+
+    async def tool_dataframe(self, arguments: dict) -> str:
+        from . import datatools
+
+        pane = self._pane(arguments)
+        name = str(arguments.get("name") or "")
+        if not name.isidentifier():
+            raise ToolError("`name` must be the name of one variable; use python_eval for an expression")
+        self._must_be_free(pane)
+        options = {key: arguments[key] for key in ("n", "columns", "query", "column") if arguments.get(key) is not None}
+        try:
+            return clipped(await datatools.dataframe(pane, name, str(arguments.get("action") or ""), options), VALUE_LIMIT)
+        except datatools.DataError as error:
+            raise ToolError(str(error)) from error
+
+    async def tool_memory(self, arguments: dict) -> str:
+        from . import datatools
+
+        pane = self._pane(arguments)
+        self._must_be_free(pane)
+        try:
+            return await datatools.memory(pane)
+        except datatools.DataError as error:
+            raise ToolError(str(error)) from error
 
 
 def _whole(value) -> bool:
