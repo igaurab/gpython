@@ -161,3 +161,78 @@ def test_one_cells_output_by_lines_search_and_picture(tmp_path):
         assert "no text output" in text_of(await tools.call("cell_output", {"cell": 3}))
 
     ui(tmp_path, test, cells=[CellSpec(code), CellSpec("words", kind="markdown"), CellSpec("quiet = 1")])
+
+
+def test_a_debugger_stop_in_words():
+    payload = {
+        "event": "line", "postmortem": False, "exception": "", "frame": 1, "output": "",
+        "stack": [{"file": "<a>", "line": 3, "func": "<module>", "cell": "a"}, {"file": "/x/lib.py", "line": 9, "func": "helper", "cell": None}],
+        "locals": [["n", "int", "4", "", "number"], ["xs", "list", "[1, 2]", "len 2", "sequence"]],
+        "reply": {"kind": "error", "text": "no loop here"},
+    }
+    text = agenttools.stop_text(payload, {"a": "c2"}, {"a": "one\ntwo\ncall()"})
+    assert text.startswith("Paused on line") and "    c2 line 3 in <module>" in text and "  * lib.py:9 in helper" in text
+    assert "  n: int = 4" in text and "  xs: list [len 2] = [1, 2]" in text and "debugger: no loop here" in text
+    outer = agenttools.frame_text(dict(payload, frame=0, locals=[]), {"a": "c2"}, {"a": "one\ntwo\ncall()"})
+    assert outer == "c2 line 3 in <module>\n  > call()\n  no local variables"
+
+
+DEBUG_CELLS = [
+    CellSpec("nums = [1, 3, 5]\ndef pick(items, at):\n    found = items[at]\n    return found"),
+    CellSpec("where = 7\nbest = pick(nums, where)"),
+    CellSpec("total = 0\nfor n in nums:\n    total += n\nprint('total', total)"),
+    CellSpec("ready = 1\nbreakpoint()\nafter = 2"),
+]
+
+
+def test_postmortem_answers_with_the_frames_and_their_locals_and_frees_the_kernel(tmp_path):
+    async def test(app, pilot, tools):
+        early = await tools.call("debug", {"action": "postmortem", "cell": 2})
+        assert early["isError"] and "did not fail" in text_of(early)
+        assert "Failed: c2" in text_of(await tools.call("cells_run", {"cells": "1-2"}))
+        focused = app.focused
+        answer = await asyncio.wait_for(tools.call("debug", {"action": "postmortem", "cell": 2}), 60)
+        text = text_of(answer)
+        assert not answer["isError"], text
+        assert text.startswith("c2 failed: IndexError: list index out of range")
+        assert "c1 line 3 in pick\n  > found = items[at]" in text and "  at: int = 7" in text and "  items: list" in text
+        assert "c2 line 2 in <module>\n  > best = pick(nums, where)" in text and "  where: int = 7" in text
+        assert text.index("c1 line 3") < text.index("c2 line 2")
+        await pilot.pause()
+        assert app.pane.debug is None and not app.pane._run_lock.locked() and app.focused is focused
+        assert text_of(await tools.call("python_eval", {"code": "where"})) == "7"
+        assert "did not fail" in text_of(await tools.call("debug", {"action": "postmortem", "cell": 1}))
+        assert (await tools.call("debug", {"action": "postmortem", "cell": 9}))["isError"]
+
+    ui(tmp_path, test, cells=DEBUG_CELLS)
+
+
+def test_the_debugger_starts_steps_runs_until_and_stops(tmp_path):
+    async def test(app, pilot, tools):
+        idle = await tools.call("debug", {"action": "next"})
+        assert idle["isError"] and "not paused" in text_of(idle)
+        assert (await tools.call("debug", {"action": "dance"}))["isError"]
+        await tools.call("cells_run", {"cells": "1"})
+        first = text_of(await asyncio.wait_for(tools.call("debug", {"action": "start", "cell": 3}), 60))
+        assert first.startswith("Paused on") and "c3 line 1 in <module>\n  > total = 0" in first
+        step = text_of(await asyncio.wait_for(tools.call("debug", {"action": "next"}), 30))
+        assert "c3 line 2" in step and "  total: int = 0" in step
+        busy = await tools.call("cells_run", {"cells": "1"})
+        assert busy["isError"] and "debugger is paused" in text_of(busy)
+        assert (await tools.call("python_eval", {"code": "1"}))["isError"]
+        until = text_of(await asyncio.wait_for(tools.call("debug", {"action": "continue", "until": "total == 4"}), 30))
+        assert "  total: int = 4" in until and "  n: int = 3" in until
+        assert "  total: int = 4" in text_of(await tools.call("debug", {"action": "locals"}))
+        done = text_of(await asyncio.wait_for(tools.call("debug", {"action": "continue"}), 30))
+        assert "The debugger is over." in done and "== c3 [code] ok" in done and "total 9" in done
+        assert app.pane.debug is None
+
+        at_break = text_of(await asyncio.wait_for(tools.call("cells_run", {"cells": "4"}), 60))
+        assert "The debugger paused the run" in at_break and "== c4 [code] running" in at_break
+        shown = text_of(await tools.call("debug", {"action": "locals"}))
+        assert "c4 line" in shown and "  ready: int = 1" in shown
+        stopped = text_of(await asyncio.wait_for(tools.call("debug", {"action": "stop"}), 30))
+        assert "The debugger is over." in stopped and "== c4" in stopped
+        assert app.pane.debug is None and not app.pane._run_lock.locked()
+
+    ui(tmp_path, test, cells=DEBUG_CELLS)

@@ -24,6 +24,9 @@ IMAGES_PER_ANSWER = 4
 RUN_TIMEOUT = 120
 POLL = 0.05
 UNDO_STEPS = 50
+PAUSE_TIMEOUT = 30
+POSTMORTEM_FRAMES = 4
+DEBUG_COMMANDS = {"step": "s", "next": "n", "out": "r", "continue": "c", "stop": "q"}
 
 NOTEBOOK = {"type": "string", "description": "Path or file name of an open notebook. Leave out for the notebook in the active window."}
 CELL = {"type": "integer", "description": "Cell number as in its header: 3 is c3."}
@@ -38,6 +41,7 @@ INSTRUCTIONS = (
     "Before a risky experiment, checkpoint with action save keeps the state; action restore goes back to it. "
     "Before you change a cell that others build on, graph shows which cells use what it defines. "
     "A cell that calls input() waits: answer it with input_reply. "
+    "When a cell fails and the traceback is not enough, debug with action postmortem shows the variables where it failed. "
     "When the user asks what you changed, changes shows it; undo takes a change back."
 )
 
@@ -151,6 +155,23 @@ SPECS = [
         },
         ("cell",),
     ),
+    _tool(
+        "debug",
+        "The debugger. `postmortem` with a `cell` that failed: the frames where the error was raised and the local "
+        "variables of each, then the debugger closes. `start` with a `cell`: run it and pause on its first line; a "
+        "cell that calls breakpoint() pauses there in any run. While paused: `next` runs the line, `step` goes into "
+        "a call, `out` runs to the end of the function, `continue` runs on (with `until`, a Python expression: to "
+        "the first line where it is true), `locals` shows the pause again, `stop` ends the debugger and the cell. "
+        "Each answers with the line it paused on and the local variables. The kernel is busy while paused: no cell "
+        "runs and python_eval is refused until `continue` or `stop`.",
+        {
+            "action": {"type": "string", "enum": ["postmortem", "start", "next", "step", "out", "continue", "locals", "stop"]},
+            "cell": {"type": "integer", "description": "For postmortem and start: the cell number as in its header."},
+            "until": {"type": "string", "description": "With continue: pause on the first line where this expression is true."},
+            "timeout": {"type": "number", "description": f"Seconds to wait for the next pause (default {RUN_TIMEOUT})."},
+        },
+        ("action",),
+    ),
 ]
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -202,6 +223,7 @@ class NotebookTools:
 
         self.app = app
         self._marks: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+        self._debug_runs: set[asyncio.Future] = set()
 
     async def call(self, name: str, arguments: dict) -> dict:
         """Run one tool. Always answers in MCP's shape; a refusal is an answer with isError."""
@@ -260,6 +282,21 @@ class NotebookTools:
             if view._input_screen is not None:
                 return view._input_screen
         return None
+
+    def _paused(self, pane):
+        """The window of this notebook whose debugger is stopped on a line, or None."""
+        for view in pane.buffer.views:
+            if view.debug is not None and not view.debug.running:
+                return view
+        return None
+
+    def _must_be_free(self, pane) -> None:
+        """Refuse a run while the kernel waits for an answer: the run would queue behind it."""
+        if self._paused(pane) is not None:
+            raise ToolError("The debugger is paused on a line: use debug with action continue or stop first (action locals shows where)")
+        asking = self._asking(pane)
+        if asking is not None:
+            raise ToolError(f"{asking.where} waits for input: answer with input_reply, or stop it with the kernel tool (interrupt)")
 
     def _report(self, state, outputs: bool = True, asking=None) -> str:
         from .pane import needs_run
@@ -355,6 +392,8 @@ class NotebookTools:
         from .cell import CellSnapshot
 
         pane = self._pane(arguments)
+        if arguments.get("run"):
+            self._must_be_free(pane)
         states = pane.states
         after = arguments.get("after")
         if after is None:
@@ -401,6 +440,7 @@ class NotebookTools:
         return await self._run(pane, states, _seconds(arguments.get("timeout"), RUN_TIMEOUT))
 
     async def _run(self, pane, states: list, timeout: float, lead: str = "") -> list[dict]:
+        self._must_be_free(pane)
         before = {s.cid: s.exec_count for s in pane.states}
         run = asyncio.ensure_future(pane.run_cells([s.cid for s in states]))
         ended = await self._settled(pane, timeout, run)
@@ -411,7 +451,8 @@ class NotebookTools:
 
     async def _settled(self, pane, timeout: float, run: asyncio.Future | None = None, answered=None) -> str:
         """Wait for a run: "done" when it is over, "asks" when a cell waits for input (a prompt
-        other than `answered`, the one just replied to), "running" when `timeout` passed first.
+        other than `answered`, the one just replied to), "paused" when the debugger stopped on a
+        line, "running" when `timeout` passed first.
         Without `run` the run is one started earlier: it is over when the notebook's run lock is free."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
@@ -424,12 +465,16 @@ class NotebookTools:
                 return "done"
             if self._asking(pane) not in (None, answered):
                 return "asks"
+            if self._paused(pane) is not None:
+                return "paused"
             if loop.time() >= deadline:
                 return "running"
 
     def _run_lead(self, pane, ran: list, ended: str, timeout: float, lead: str = "") -> str:
         if ended == "asks":
             lead = f"{lead} {self._asking(pane).where} waits for input and the run waits with it: answer with input_reply, or stop it with the kernel tool (interrupt).".strip()
+        elif ended == "paused":
+            lead = f"{lead} The debugger paused the run (a breakpoint): use debug with action locals, next, continue or stop.".strip()
         elif ended == "running":
             lead = f"{lead} Still running after {timeout:g} s; the run goes on. Read the cells later, or use the kernel tool to interrupt.".strip()
         failed = [s.label for s in ran if s.status == "error"]
@@ -570,6 +615,7 @@ class NotebookTools:
                 parts.append((text if isinstance(text, str) else "".join(text)) + "\n")
 
         timeout = _seconds(arguments.get("timeout"), RUN_TIMEOUT)
+        self._must_be_free(pane)
         async with pane._run_lock:
             run = asyncio.ensure_future(pane.kernel.execute(code, collect, store_history=False))
             done, _ = await asyncio.wait({run}, timeout=timeout)
@@ -599,6 +645,98 @@ class NotebookTools:
             return await checkpoints.act(pane, str(arguments.get("action") or ""), "" if cell is None else str(cell))
         except checkpoints.CheckpointError as error:
             raise ToolError(str(error)) from error
+
+    def _stop_text(self, pane, view) -> str:
+        from .agenttools import stop_text
+
+        return stop_text(view.debug.payload, {s.cid: s.label for s in pane.states}, {s.cid: s.source for s in pane.states})
+
+    def _debug_run(self, work) -> asyncio.Future:
+        """Start a run that the debugger will pause; it is kept until it ends, whoever waits for it."""
+        run = asyncio.ensure_future(work)
+        self._debug_runs.add(run)
+        run.add_done_callback(self._debug_runs.discard)
+        return run
+
+    async def tool_debug(self, arguments: dict) -> list[dict] | str:
+        pane = self._pane(arguments)
+        action = arguments.get("action")
+        timeout = _seconds(arguments.get("timeout"), RUN_TIMEOUT)
+        if action == "postmortem":
+            return await self._postmortem(pane, self._code_state(pane, arguments))
+        if action == "start":
+            state = self._code_state(pane, arguments)
+            self._must_be_free(pane)
+            run = self._debug_run(pane.run_cells([state.cid], debug=state.cid))
+            return self._debug_answer(pane, await self._settled(pane, timeout, run), timeout, [state])
+        if action != "locals" and action not in DEBUG_COMMANDS:
+            raise ToolError("`action` must be postmortem, start, next, step, out, continue, locals or stop")
+        view = self._paused(pane)
+        if view is None:
+            raise ToolError("The debugger is not paused. Start it with action start or postmortem and a `cell`")
+        if action == "locals":
+            return self._stop_text(pane, view)
+        cells = {frame.get("cell") for frame in view.debug.payload.get("stack") or []}
+        until = str(arguments.get("until") or "").strip()
+        view.debug_command(f"_gp_until {until}" if action == "continue" and until else DEBUG_COMMANDS[action])
+        ended = await self._settled(pane, timeout)
+        return self._debug_answer(pane, ended, timeout, [s for s in pane.states if s.cid in cells])
+
+    def _code_state(self, pane, arguments: dict):
+        state = self._state(pane, arguments)
+        if state.kind != "code" or not state.source.strip():
+            raise ToolError(f"{state.label} has no code to debug")
+        return state
+
+    def _debug_answer(self, pane, ended: str, timeout: float, states: list) -> list[dict] | str:
+        view = self._paused(pane)
+        if ended == "paused" and view is not None:
+            return self._stop_text(pane, view)
+        lead = "The debugger is over." if ended == "done" else ""
+        return self._answer(pane, states, True, self._run_lead(pane, states, ended, timeout, lead))
+
+    async def _postmortem(self, pane, state) -> str:
+        """The frames and locals where the cell's last run raised, read from the paused kernel
+        (pane.postmortem, the `r d` key); the debugger is closed again before the answer."""
+        from .agenttools import frame_text
+
+        if not (state.run_status == "error" and state.last_error is not None and state.ran_source == state.source):
+            raise ToolError(f"{state.label} did not fail in its last run, or changed since. Run it first; action start pauses a cell on its first line")
+        self._must_be_free(pane)
+        labels, sources = {s.cid: s.label for s in pane.states}, {s.cid: s.source for s in pane.states}
+        with self._focus_kept():
+            run = self._debug_run(pane.postmortem(state))
+            if await self._settled(pane, PAUSE_TIMEOUT, run) != "paused":
+                raise ToolError("The kernel has no error to look at any more. Run the cell again")
+            view = self._paused(pane)
+            first = view.debug.payload
+            stack = first.get("stack") or []
+            ours = any(frame.get("cell") == state.cid for frame in stack)
+            parts = [f"{state.label} failed: {first.get('exception', '')}", "Frames from where it was raised outwards, with their local variables:"] if ours else []
+            wanted = [n for n in reversed(range(len(stack))) if stack[n].get("cell")][:POSTMORTEM_FRAMES] if ours else []
+            for n in wanted:
+                payload = first if n == first.get("frame") else await self._frame(view, n)
+                if payload is not None:
+                    parts.append(frame_text(payload, labels, sources))
+            if view.debug is not None:
+                view.debug_command("q")
+            await self._settled(pane, PAUSE_TIMEOUT, run)
+        if not ours:
+            raise ToolError(f"The newest error in the kernel is not the one of {state.label}: {first.get('exception', '')}. Run {state.label} again, then ask again")
+        return "\n\n".join(parts)
+
+    async def _frame(self, view, index: int) -> dict | None:
+        """The paused debugger's answer after it selected frame `index` of the frames it shows."""
+        session = view.debug
+        before = session.payload
+        view.debug_command(f"_gp_frame {index}", keep_view=True)
+        for _ in range(int(PAUSE_TIMEOUT / POLL)):
+            await asyncio.sleep(POLL)
+            if view.debug is not session:
+                return None
+            if session.payload is not before:
+                return session.payload
+        return None
 
     async def tool_notebook_save(self, arguments: dict) -> str:
         pane = self._pane(arguments)

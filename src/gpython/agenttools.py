@@ -1,8 +1,8 @@
 """The text of the agent tools that only read: the dependency graph in words, what changed in
-the notebook between two moments, and one cell's output by lines.
+the notebook between two moments, one cell's output by lines, and a debugger stop.
 
 notebooktools.py imports this where a tool first needs it. Nothing here touches the app:
-every function takes plain values (a Graph, snapshots, text) and returns text.
+every function takes plain values (a Graph, snapshots, text, a payload) and returns text.
 """
 
 from __future__ import annotations
@@ -14,6 +14,9 @@ LINE_LIMIT = 2000
 MATCH_LIMIT = 40
 CONTEXT_LINES = 1
 SOURCE_LINES = 12
+FRAME_LIMIT = 12
+LOCALS_LIMIT = 40
+REPR_LIMIT = 200
 
 
 class CellText(NamedTuple):
@@ -162,3 +165,58 @@ def output_search(text: str, wanted: str) -> str:
     if len(hits) > MATCH_LIMIT:
         head += f"; the first {MATCH_LIMIT} are shown"
     return "\n".join([head, *parts])
+
+
+def _short(value) -> str:
+    text = str(value)
+    return text if len(text) <= REPR_LIMIT else f"{text[:REPR_LIMIT]}…"
+
+
+def _place(frame: dict, labels: dict[str, str]) -> str:
+    cell = labels.get(frame.get("cell") or "")
+    where = f"{cell} line {frame.get('line')}" if cell else f"{str(frame.get('file', '?')).rsplit('/', 1)[-1]}:{frame.get('line')}"
+    return f"{where} in {frame.get('func') or '<module>'}"
+
+
+def _line_of(frame: dict, sources: dict[str, str]) -> str:
+    lines = sources.get(frame.get("cell") or "", "").splitlines()
+    number = frame.get("line") or 0
+    return lines[number - 1].strip() if 1 <= number <= len(lines) else ""
+
+
+def frame_text(payload: dict, labels: dict[str, str], sources: dict[str, str]) -> str:
+    """The frame a debugger stop shows: where it is, the line of the cell, and its local
+    variables with their types and short values."""
+    stack = payload.get("stack") or []
+    frame = stack[payload.get("frame", -1)] if stack else payload.get("now") or {}
+    lines = [_place(frame, labels)]
+    if text := _line_of(frame, sources):
+        lines.append(f"  > {text}")
+    rows = payload.get("locals") or []
+    for row in rows[:LOCALS_LIMIT]:
+        info = f" [{row[3]}]" if len(row) > 3 and row[3] else ""
+        lines.append(f"  {row[0]}: {row[1]}{info} = {_short(row[2])}")
+    if len(rows) > LOCALS_LIMIT:
+        lines.append(f"  … {len(rows) - LOCALS_LIMIT} more names")
+    if not rows:
+        lines.append("  no local variables")
+    return "\n".join(lines)
+
+
+def stop_text(payload: dict, labels: dict[str, str], sources: dict[str, str]) -> str:
+    """A debugger stop in words: why it stopped, the frames from the outermost in, then the
+    frame it shows with its locals. `sources` maps a cell id to the cell's text."""
+    reason = "after the error" if payload.get("postmortem") else f"on {payload.get('event') or 'line'}"
+    lines = [f"Paused {reason}" + (f": {payload['exception']}" if payload.get("exception") else "")]
+    stack = payload.get("stack") or []
+    if len(stack) > 1:
+        shown = payload.get("frame", len(stack) - 1)
+        lines.append("frames, the outermost first (* is the one shown):")
+        lines += [f"  {'*' if n == shown else ' '} {_place(frame, labels)}" for n, frame in enumerate(stack)][-FRAME_LIMIT:]
+    lines.append(frame_text(payload, labels, sources))
+    if payload.get("output"):
+        lines.append(f"debugger output:\n{_short(payload['output'])}")
+    reply = payload.get("reply") or {}
+    if reply.get("kind") == "error":
+        lines.append(f"debugger: {reply.get('text', '')}")
+    return "\n".join(lines)
