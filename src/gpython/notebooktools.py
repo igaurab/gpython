@@ -43,6 +43,7 @@ INSTRUCTIONS = (
     "A cell that calls input() waits: answer it with input_reply. "
     "When a cell fails and the traceback is not enough, debug with action postmortem shows the variables where it failed. "
     "When the user asks what you changed, changes shows it; undo takes a change back."
+    " When you finish a piece of work, leave a short summary with experiments, action note: the user reads the log of what you ran."
 )
 
 
@@ -172,6 +173,22 @@ SPECS = [
         },
         ("action",),
     ),
+    _tool(
+        "experiments",
+        "The experiment log: every run, edit and python_eval an agent made on this notebook, with the cell's source and "
+        "output at that moment, so an earlier try is not lost when a cell runs again. `list` shows the newest entries, "
+        "one line each (`cell`: only the entries of that cell, to compare its tries; `limit`: how many). `show` with "
+        "`id` gives one entry in full: source, the diff of an edit, the whole output, pictures. `note` with `text` "
+        "writes a summary into the log for the user: leave one when you finish a piece of work. `clear` empties the log.",
+        {
+            "action": {"type": "string", "enum": ["list", "show", "note", "clear"]},
+            "cell": {"type": "string", "description": 'For list: a cell number as in its header, "3" is c3.'},
+            "limit": {"type": "integer", "description": "For list: how many entries (default 20, at most 200)."},
+            "id": {"type": "integer", "description": "For show: the entry's number, as list shows it (#7 is 7)."},
+            "text": {"type": "string", "description": "For note: the note."},
+        },
+        ("action",),
+    ),
 ]
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -225,7 +242,15 @@ class NotebookTools:
         self._marks: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
         self._debug_runs: set[asyncio.Future] = set()
 
-    async def call(self, name: str, arguments: dict) -> dict:
+    async def call(self, name: str, arguments: dict, client: dict | None = None) -> dict:
+        """One tool call from an agent: checked against the permission mode (permissions.py) and
+        written to the experiment log (explog.py). `client` is what the agent's connection said
+        about itself: its name and the limits it asked for."""
+        from . import explog
+
+        return await explog.guarded(self, name, dict(arguments or {}), client or {})
+
+    async def _call_tool(self, name: str, arguments: dict) -> dict:
         """Run one tool. Always answers in MCP's shape; a refusal is an answer with isError."""
         handler = getattr(self, f"tool_{name}", None) if name in {spec["name"] for spec in SPECS} else None
         if handler is None:
@@ -737,6 +762,11 @@ class NotebookTools:
             if session.payload is not before:
                 return session.payload
         return None
+
+    async def tool_experiments(self, arguments: dict) -> list[dict] | str:
+        from . import explog
+
+        return await explog.tool(self._pane(arguments), arguments)
 
     async def tool_notebook_save(self, arguments: dict) -> str:
         pane = self._pane(arguments)

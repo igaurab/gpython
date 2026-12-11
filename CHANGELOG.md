@@ -9,6 +9,22 @@ this file as its notes.
 ## [Unreleased]
 
 ### Added
+- The experiment log keeps what agents did to a notebook. Each run, edit and `python_eval` an
+  agent makes is one entry: the time, the agent's name, the cell's source and output at that
+  moment, its pictures, and for an edit the text before and after. So when an agent runs one
+  cell five times with five ideas, all five are still there. `:experiments` (`:exp`) shows the
+  log, newest last; enter shows an entry in full, `f` shows only that cell's entries, `r` gives
+  the cell the source of that entry again (`u` takes it back). `:experiments 3` shows the tries
+  of c3, `:experiments clear` empties the log. Agents read it with the new `experiments` tool
+  and leave a note there when they finish. The log is in `~/.gpython/experiments`; entries
+  older than 30 days are removed. `[agent] log = "off"` in the config turns it off.
+- Permissions for agents. `:agent permission edit` lets agents read and change cells but run
+  nothing; `:agent permission read` lets them only read; `full` is the default. `:agent
+  destructive off` refuses the tools that lose something: delete a cell, restart the kernel,
+  delete a checkpoint, clear the experiment log. A refused call tells the agent which mode is on
+  and is written to the experiment log. For a notebook without a window:
+  `gpython serve --permission read FILE` and `gpython mcp --permission edit FILE`
+  (`--no-destructive` too). In the config: `[agent] permission` and `[agent] destructive`.
 - More tools for agents. `graph` says what each cell defines, uses and changes, which cells it
   depends on and which cells use it, so an agent sees what goes out of date before it edits a
   cell. `input_reply` answers a cell that waits on `input()`; a run now answers at once when a

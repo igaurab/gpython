@@ -976,6 +976,8 @@ class GPython(App):
         setting, _, value = word.partition(" ")
         if setting in ("default", "tools", "thoughts"):
             self._agent_option(setting, value.strip())
+        elif setting in ("permission", "permissions", "destructive"):
+            self._agent_permission(setting, value.strip())
         elif setting in ("model", "models"):
             (await self.show_agent()).choose_model(value.strip())
         elif setting == "copy":
@@ -1020,6 +1022,27 @@ class GPython(App):
             if self.agent_panel is not None:
                 self.agent_panel.read_step_modes(config.load())
             self.notify(f":agent starts {value} from now on" if setting == "default" else f"The agent's {setting}: {value}")
+
+    def _agent_permission(self, setting: str, value: str) -> None:
+        """:agent permission read|edit|full and :agent destructive on|off (permissions.py):
+        what agents may do with the notebook tools. With no value, what is set now."""
+        from . import permissions
+
+        if not value:
+            self.notify(f"{permissions.describe(permissions.current())}. :agent permission {' | '.join(permissions.MODES)}, :agent destructive on | off", timeout=8)
+        elif setting == "destructive" and value in permissions.SWITCH_WORDS:
+            permissions.set_destructive(permissions.SWITCH_WORDS[value])
+            self.notify(f"Agents: {permissions.describe(permissions.current())}")
+        elif setting != "destructive" and value in permissions.MODES:
+            permissions.set_mode(value)
+            self.notify(f"Agents: {permissions.describe(permissions.current())}")
+        else:
+            self.notify(":agent destructive takes on or off" if setting == "destructive" else f":agent permission takes one of: {', '.join(permissions.MODES)}", severity="warning")
+
+    async def _ex_experiments(self, arg: str = "") -> None:
+        from .expview import open_experiments
+
+        await open_experiments(self, self.pane, arg)
 
     async def _open_agent_link(self) -> None:
         link = await self.agent_link()
@@ -1739,6 +1762,7 @@ class GPython(App):
             (("checkpoint", "ck"), "Keep the program's state up to this cell on disk: the variables of the cells up to it and what they show. The cell's header gets a ⚑. :checkpoint 4 makes it at c4, :checkpoint delete [N | all] removes it. :restore goes back to it", self._ex_checkpoint),
             (("restore",), "Go back to the nearest checkpoint at or above this cell, else the nearest below (:restore 4: the one at c4): a fresh kernel with its variables, the cells up to it shown as run, the cells below out of date. Run on from there", lambda arg="": self._checkpoint("restore", arg)),
             (("checkpoints", "cks"), "List this notebook's checkpoints", lambda arg="": self._checkpoint("list")),
+            (("experiments", "exp"), "The experiment log: every run, edit and python_eval an agent made on this notebook, newest last, with the source and output of that moment. enter shows an entry, f only this cell's entries, r gives the cell that entry's source again (u takes it back). :experiments 3 shows the tries of c3, :experiments clear empties the log", self._ex_experiments),
             (("img", "image"), "Show this cell's image on the full screen (v in cell mode; :img 2 shows the second). :img save [N] [file] saves it as PNG next to the notebook. :img open [N] opens it in the browser. :img save all and :img open all use all cells", self._ex_image),
             (("set",), "Options: vim novim lazy nolazy concurrent noconcurrent concurrency=N concurrent_verify noconcurrent_verify nu nonu time notime autoinstall noautoinstall statusbar nostatusbar markers nomarkers icons noicons cursor=bar|underline|block. Debugger history: debug_detail=full|balanced|lean|auto (full is the default; auto is full until 10,000 steps, then balanced), debug_history=200MB debug_events debug_thinning=on|off debug_repr_chars debug_strip_items debug_grid_size debug_stats=watched|cpu|off. debug_<key>? shows the current value", self._ex_set),
             (("clean",), "Save this .py file without its # %% lines. gpython keeps where the cells are in ~/.gpython. :set nomarkers does this for each file that you save", self._ex_clean),
@@ -1746,7 +1770,7 @@ class GPython(App):
             (("time", "timing"), "Show or hide the run time in each cell header (t in cell mode; gpython keeps the setting)", lambda arg="": self.set_timing(not Cell.show_timing)),
             (("outline", "tags"), "Outline panel: each cell, the names it defines, their types after a run and the cells it uses. Enter goes to the cell (ctrl+o)", lambda arg="": self.action_toggle_outline()),
             (("vars", "variables"), "Variables panel: name, type, shape, value and the cell that makes it. Enter shows the value, g goes to the cell, d deletes it (ctrl+v)", lambda arg="": self.action_toggle_variables()),
-            (("agent",), "Agent panel: a coding agent beside the notebook that reads, changes and runs the cells. :agent shows or hides it. :agent claude | codex | opencode | gemini | pi starts that agent (the config adds more). :agent new starts a new conversation, :agent stop ends it. :agent model shows the agent's models to choose from (/model in the panel; :agent model NAME chooses one). :agent default NAME sets the agent that :agent starts. :agent tools keep|fold|hide and :agent thoughts keep|fold|hide set what stays in the conversation (fold: shown while the agent works, then one line). :agent link lets an agent in another terminal use the notebook (gpython mcp). :agent copy copies the agent's last answer, :agent copy code its last code block", self._ex_agent),
+            (("agent",), "Agent panel: a coding agent beside the notebook that reads, changes and runs the cells. :agent shows or hides it. :agent claude | codex | opencode | gemini | pi starts that agent (the config adds more). :agent new starts a new conversation, :agent stop ends it. :agent model shows the agent's models to choose from (/model in the panel; :agent model NAME chooses one). :agent default NAME sets the agent that :agent starts. :agent tools keep|fold|hide and :agent thoughts keep|fold|hide set what stays in the conversation (fold: shown while the agent works, then one line). :agent link lets an agent in another terminal use the notebook (gpython mcp). :agent copy copies the agent's last answer, :agent copy code its last code block. :agent permission read|edit|full sets what agents may do (edit: change cells but run nothing; read: only look), :agent destructive off refuses the tools that lose something (delete a cell, restart the kernel)", self._ex_agent),
             (("debug",), "Debugger: if this cell failed, show where it failed. If not, run it and pause on its first line (r d; breakpoint() in code)", self._ex_debug),
             (("stop",), "When the debugger is paused, :stop if EXPR runs until EXPR is true (b in the debugger)", self._ex_stop),
             (("lazy",), "Change the run mode (f3). Lazy: the cells that use this cell become out of date. Reactive: they run again", lambda arg="": self.action_toggle_lazy()),

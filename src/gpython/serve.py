@@ -10,6 +10,9 @@ Nothing is saved when it ends: an agent saves with its notebook_save tool. It en
 or SIGTERM. `--child` is for `gpython mcp FILE`, which starts this program: the link's
 address (with its secret) is printed as one JSON line, and the program ends when its
 standard input closes, which is when the program that started it is gone.
+
+No human sees a notification here, so what the agents did is in the experiment log
+(explog.py). `--permission read|edit|full` and `--no-destructive` limit them (permissions.py).
 """
 
 from __future__ import annotations
@@ -20,7 +23,7 @@ import os
 import sys
 import threading
 
-USAGE = "usage: gpython serve [--theme NAME] [uv flags] FILE ..."
+USAGE = "usage: gpython serve [--permission read|edit|full] [--no-destructive] [--theme NAME] [uv flags] FILE ..."
 
 
 def _say(line: str, stream) -> None:
@@ -72,7 +75,16 @@ async def _open(app, child: bool) -> None:
 def main(arguments: list[str]) -> int:
     from . import parse_args
 
+    from . import permissions
+
     child = "--child" in arguments
+    try:
+        arguments, limits = permissions.flags(arguments)
+    except ValueError as error:
+        print(f"gpython: {error}\n{USAGE}", file=sys.stderr)
+        return 2
+    permissions.launch_mode = limits.get("permission")
+    permissions.launch_destructive = limits.get("destructive")
     opts = parse_args([argument for argument in arguments if argument != "--child"])
     if not opts["paths"]:
         print(f"gpython: serve needs a notebook file\n{USAGE}", file=sys.stderr)
