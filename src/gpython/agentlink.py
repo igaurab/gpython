@@ -12,7 +12,9 @@ when an agent started somewhere else runs `gpython mcp`. `gpython serve FILE` (s
 gpython with no window whose link is open from the start.
 
 Lines are JSON. The server sends {"token": ...} first, then {"id", "tool", "arguments"} per
-call, and gets back {"id", "result"} with the tool's answer in MCP's shape.
+call, and gets back {"id", "result"} with the tool's answer in MCP's shape. Beside the token
+the first line may say who calls and what it may do at most: {"client": the agent's name,
+"permission": "read" | "edit" | "full", "destructive": false} (permissions.py, explog.py).
 """
 
 from __future__ import annotations
@@ -78,9 +80,10 @@ class AgentLink:
             hello = json.loads(await reader.readline() or b"{}")
             if not isinstance(hello, dict) or not secrets.compare_digest(str(hello.get("token", "")), self.token):
                 return
+            client = {key: hello[key] for key in ("client", "permission", "destructive") if key in hello}
             while line := await reader.readline():
                 request = json.loads(line)
-                task = asyncio.ensure_future(self._answer(request, writer))
+                task = asyncio.ensure_future(self._answer(request, writer, client))
                 self._tasks.add(task)
                 task.add_done_callback(self._tasks.discard)
         except (json.JSONDecodeError, OSError, ValueError):
@@ -88,8 +91,8 @@ class AgentLink:
         finally:
             writer.close()
 
-    async def _answer(self, request: dict, writer: asyncio.StreamWriter) -> None:
-        result = await self.tools.call(str(request.get("tool")), request.get("arguments") or {})
+    async def _answer(self, request: dict, writer: asyncio.StreamWriter, client: dict | None = None) -> None:
+        result = await self.tools.call(str(request.get("tool")), request.get("arguments") or {}, client)
         try:
             writer.write(json.dumps({"id": request.get("id"), "result": result}).encode() + b"\n")
             await writer.drain()

@@ -14,6 +14,10 @@ can work on a notebook with no human at all:
 
     claude mcp add notebook -- gpython mcp analysis.ipynb
 
+`--permission read|edit|full` and `--no-destructive` limit what this agent may do
+(permissions.py): they go with the connection's first line, and to the gpython started here.
+The agent's name (`clientInfo.name` of `initialize`) goes there too, for the experiment log.
+
 The program is small on purpose: no textual, no kernel, plain blocking sockets, one thread
 per tool call so that a long run does not hold up the next call.
 """
@@ -42,8 +46,10 @@ class Link:
     """The connection to the running gpython. It is opened on the first tool call and again
     after it was lost, so the agent can be started before gpython is."""
 
-    def __init__(self, file: Path | None = None) -> None:
+    def __init__(self, file: Path | None = None, limits: dict | None = None) -> None:
         self.file = file
+        self.limits = dict(limits or {})
+        self.client = ""
         self._notebook = None
         self._socket: socket.socket | None = None
         self._reader = None
@@ -60,7 +66,8 @@ class Link:
         port, _, token = address.partition(":")
         self._socket = socket.create_connection(("127.0.0.1", int(port)), timeout=5)
         self._socket.settimeout(None)
-        self._socket.sendall(json.dumps({"token": token}).encode() + b"\n")
+        hello = {"token": token, **self.limits, **({"client": self.client} if self.client else {})}
+        self._socket.sendall(json.dumps(hello).encode() + b"\n")
         self._reader = self._socket.makefile("rb")
         threading.Thread(target=self._read, args=(self._reader, self._socket), daemon=True).start()
 
@@ -71,9 +78,9 @@ class Link:
 
         if self._notebook is not None:
             self._notebook.kill()
-        code = "import sys; sys.argv = ['gpython', 'serve', '--child', sys.argv[1]]; from gpython import main; main()"
+        code = "import sys; sys.argv = ['gpython', 'serve', '--child', *sys.argv[1:]]; from gpython import main; main()"
         self._notebook = subprocess.Popen(
-            [sys.executable, "-c", code, str(self.file)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            [sys.executable, "-c", code, *self._limit_flags(), str(self.file)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )
         found: list[bytes] = []
         waiter = threading.Thread(target=lambda: found.append(self._notebook.stdout.readline()), daemon=True)
@@ -83,6 +90,11 @@ class Link:
             return json.loads(found[0])["address"] if found else None
         except (ValueError, KeyError, TypeError):
             return None
+
+    def _limit_flags(self) -> list[str]:
+        """This program's `--permission` and `--no-destructive`, for the gpython it starts."""
+        mode = self.limits.get("permission")
+        return ([f"--permission={mode}"] if mode else []) + (["--no-destructive"] if self.limits.get("destructive") is False else [])
 
     def _read(self, reader, connection: socket.socket) -> None:
         try:
@@ -122,8 +134,8 @@ def refusal(text: str) -> dict:
 
 
 class Server:
-    def __init__(self, out=None, file: Path | None = None) -> None:
-        self.link = Link(file)
+    def __init__(self, out=None, file: Path | None = None, limits: dict | None = None) -> None:
+        self.link = Link(file, limits)
         self.out = out or sys.stdout
         self._write_lock = threading.Lock()
 
@@ -138,6 +150,8 @@ class Server:
             return
         params = message.get("params") or {}
         if method == "initialize":
+            info = params.get("clientInfo")
+            self.link.client = str(info.get("name") or "") if isinstance(info, dict) else ""
             self.reply(request_id, {
                 "protocolVersion": params.get("protocolVersion") or PROTOCOL_VERSION,
                 "capabilities": {"tools": {}},
@@ -175,5 +189,11 @@ class Server:
 def main(arguments: list[str] | None = None) -> None:
     for stream in (sys.stdin, sys.stdout):
         stream.reconfigure(encoding="utf-8")
+    from . import permissions
+
+    try:
+        arguments, limits = permissions.flags(list(arguments or []))
+    except ValueError as error:
+        sys.exit(f"gpython: {error}")
     file = Path(arguments[0]) if arguments else None
-    Server(file=file).serve(sys.stdin)
+    Server(file=file, limits=limits).serve(sys.stdin)

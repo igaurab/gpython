@@ -6,8 +6,8 @@ import sys
 from pathlib import Path
 
 USAGE = """usage: gpython [--version] [--no-vim] [--theme NAME] [--groups] [uv flags] [FILE | DIR ...]
-       gpython mcp [FILE]
-       gpython serve FILE ...
+       gpython mcp [--permission read|edit|full] [--no-destructive] [FILE]
+       gpython serve [--permission read|edit|full] [--no-destructive] FILE ...
        gpython --update [stable|dev]
        gpython --scratchpad DIR
        gpython --install-completions
@@ -48,6 +48,11 @@ automatically; `# %%` markers and .ipynb files are honoured.
   serve FILE ...     open the notebooks without a window, for agents: the kernel runs and the
                      notebook tools are open at once. `gpython mcp` in the same folder (or
                      `gpython mcp FILE`) reaches it. ctrl+c ends it; nothing is saved on the way out
+  --permission MODE  for mcp and serve: what the agent may do. full: every tool (the default).
+                     edit: read and change cells, run nothing. read: only read. In gpython:
+                     :agent permission MODE. What agents did is in the experiment log (:experiments)
+  --no-destructive   for mcp and serve: refuse the tools that lose something (delete a cell,
+                     restart the kernel, delete a checkpoint, clear the experiment log)
 
 In a uv project (pyproject.toml) the kernel runs in the project's environment through
 `uv run --with ipykernel`; ipykernel comes from uv's cache, never into the project.

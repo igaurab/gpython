@@ -32,7 +32,9 @@ open notebook, on the live kernel. gpython has one panel and no code for any one
 `graph` (defines / uses / mutates, depends on, used by), `input_reply` (answers `input()`),
 `undo`, `redo`, `changes` (diff since a mark), `cell_output` (one cell's output by lines, by
 search, one picture), `debug` (postmortem as data; start, next, step, out, continue, locals,
-stop) (21-agent-tools.md). Cells are named by header
+stop) (21-agent-tools.md), `experiments` (list, show, note, clear: the log of what agents ran
+and changed, 23-experiment-log.md). Every call passes the permission mode first
+(24-permissions.md). Cells are named by header
 number. Answers are text; plots come back as PNG blocks (4 per answer). Output is clipped to
 6000 characters per cell, start and end kept; the answer says how `cell_output` reads the rest.
 
@@ -55,6 +57,7 @@ number. Answers are text; plots come back as PNG blocks (4 per answer). Output i
 
 `:agent` show / hide · `:agent NAME` · `:agent new` · `:agent stop` · `:agent hide` ·
 `:agent default NAME` · `:agent tools|thoughts keep|fold|hide` ·
+`:agent permission read|edit|full` · `:agent destructive on|off` · `:experiments [cN | clear]` ·
 `:agent link` (tools for an agent in another terminal: `claude mcp add gpython -- gpython mcp`).
 Keys in the panel: enter, ctrl+c, 1-9 for a permission, pgup/pgdn, escape, ctrl+w h.
 `space a` (normal and cell mode) opens the panel. `/model` or `:agent model [NAME]` chooses

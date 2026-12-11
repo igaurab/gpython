@@ -115,7 +115,13 @@ STATIC_ARGUMENTS: dict[str, Candidates] = {
         ("thoughts fold", "Thoughts show while the agent works, then go (the default)"),
         ("thoughts keep", "Thoughts stay in the conversation"),
         ("thoughts hide", "Thoughts never show"),
+        ("permission full", "Agents may use every notebook tool (the default)"),
+        ("permission edit", "Agents may read and change cells, and run nothing"),
+        ("permission read", "Agents may only read the notebook"),
+        ("destructive off", "Refuse the tools that lose something: delete a cell, restart the kernel, delete a checkpoint, clear the experiment log"),
+        ("destructive on", "Allow those tools again (the default)"),
     ],
+    "experiments": [("clear", "Empty the experiment log of this notebook")],
     "update": [("stable", "The newest release on PyPI"), ("dev", "The newest code on GitHub")],
     "foldopen": [("all", "Unfold all cells")],
     "tabmove": [
