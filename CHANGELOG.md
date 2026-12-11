@@ -9,6 +9,17 @@ this file as its notes.
 ## [Unreleased]
 
 ### Added
+- More tools for agents. `graph` says what each cell defines, uses and changes, which cells it
+  depends on and which cells use it, so an agent sees what goes out of date before it edits a
+  cell. `input_reply` answers a cell that waits on `input()`; a run now answers at once when a
+  cell asks for input, with the prompt, and no longer waits out its timeout. `undo` and `redo`
+  take back an agent's changes and say what changed. `changes` shows what changed in the
+  notebook since the agent's first call: cells added, removed, moved and a diff of each edited
+  cell. `cell_output` reads one cell's long output by line numbers, finds a text in it, or
+  returns one of its pictures; a clipped output says so. `debug` with `postmortem` answers with
+  the frames where a cell failed and the local variables of each; `start` pauses a cell on its
+  first line, and `next`, `step`, `out`, `continue` (with `until`, a condition), `locals` and
+  `stop` drive it. A run that reaches `breakpoint()` answers at once and says so.
 - gpython without a window, for agents. `gpython mcp FILE` gives a coding agent the notebook
   tools on a notebook that nobody has open: gpython opens it without a window, runs its kernel
   and ends when the agent does (`claude mcp add notebook -- gpython mcp analysis.ipynb`). The

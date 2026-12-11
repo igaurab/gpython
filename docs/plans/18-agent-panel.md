@@ -28,9 +28,13 @@ open notebook, on the live kernel. gpython has one panel and no code for any one
 
 `notebooks`, `cells_read`, `cell_edit` (whole source, or old/new), `cell_insert`, `cell_delete`,
 `cells_run` (numbers, all, stale; waits, default 120 s), `variables`, `variable_value`,
-`python_eval`, `kernel` (interrupt, restart), `notebook_save`, `checkpoint` (19-checkpoints.md). Cells are named by header
+`python_eval`, `kernel` (interrupt, restart), `notebook_save`, `checkpoint` (19-checkpoints.md),
+`graph` (defines / uses / mutates, depends on, used by), `input_reply` (answers `input()`),
+`undo`, `redo`, `changes` (diff since a mark), `cell_output` (one cell's output by lines, by
+search, one picture), `debug` (postmortem as data; start, next, step, out, continue, locals,
+stop) (21-agent-tools.md). Cells are named by header
 number. Answers are text; plots come back as PNG blocks (4 per answer). Output is clipped to
-6000 characters per cell, start and end kept.
+6000 characters per cell, start and end kept; the answer says how `cell_output` reads the rest.
 
 ## Decisions
 
@@ -72,8 +76,8 @@ The mouse drags the panel's left edge to resize it; the width is kept as `[agent
 
 - A file the agent edits on disk does not reload in the open window (autoread is on branch
   `agent-experiments`).
-- The debugger for the agent (stop-if, post-mortem as data) is on `agent-experiments`
-  (`gpython debug`); not a tool here yet.
+- The debugger's loop pictures, watches, time travel and line breakpoints are not in the
+  `debug` tool (21-agent-tools.md); `gpython debug` stays on `agent-experiments`.
 - The chosen model is not kept for the next conversation. Mode picker (ACP modes, the other
   config options), `session/load` (resume), images in a
   prompt.
