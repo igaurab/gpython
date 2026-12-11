@@ -46,6 +46,7 @@ INSTRUCTIONS = (
     "For a notebook you do not know, start with notebook_overview. "
     "Run long cells with cells_run and background true, then follow them with run_wait. "
     "Look at a DataFrame with the dataframe tool, not by printing it. "
+    "To try several approaches from the same state, fork with action create makes a notebook with its own kernel for each: pass its file name as `notebook`. "
     "When you finish a piece of work, leave a short summary with experiments, action note: the user reads the log of what you ran."
 )
 
@@ -303,6 +304,28 @@ SPECS = [
         "defines each, and the cells by the time of their last run.",
         {},
     ),
+    _tool(
+        "fork",
+        "Forks: try different code from the same state, each in its own notebook with its own kernel, and compare. "
+        "`create` with `name` and `cell` makes a fork of the notebook at that cell (the cells up to it must be up to "
+        "date): a file next to it, open, with a kernel in the state of that cell, so the cells up to it do not run "
+        "again. It answers with the fork's file name: pass it as `notebook` to the other tools to work in the fork. "
+        "In a fork the cells up to the fork point are locked; change the cells below. `list` shows the original and "
+        "its forks with the state of their last run. `compare` answers with a table, one column per notebook: run "
+        "state, run time of each cell below the fork point, and the value of each of `expressions` in each kernel "
+        "(`names` chooses the forks). `diff` shows what the fork `name` changed. `pull` copies cell `cell` of the "
+        "fork `name` into the notebook. `promote` makes the fork the original file. `drop` closes the fork and "
+        "deletes its file. `sync` takes the original's shared cells again, `restart` goes back to the state the "
+        "fork starts from. A value that cannot be pickled does not cross into a fork: its cell runs again there.",
+        {
+            "action": {"type": "string", "enum": ["create", "list", "compare", "diff", "promote", "drop", "pull", "sync", "restart"]},
+            "name": {"type": "string", "description": "The fork's name: letters, digits, - and _."},
+            "cell": {"type": "string", "description": 'Cell number as in its header: "3" is c3. For create: the fork point (leave out for the cell the cursor is in).'},
+            "names": {"type": "array", "items": {"type": "string"}, "description": "For compare: the forks to show. Leave out for all."},
+            "expressions": {"type": "array", "items": {"type": "string"}, "description": "For compare: Python expressions to evaluate in each notebook's kernel."},
+        },
+        ("action",),
+    ),
 ]
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -509,6 +532,7 @@ class NotebookTools:
             source = state.source.replace(old, new)
         if source == state.source:
             return f"{state.label} already has this text"
+        self._unlocked(pane, [state], "change")
         await self._set_source(pane, state, str(source))
         return f"{state.label} changed ({len(str(source).splitlines())} lines). It has not run yet"
 
@@ -542,6 +566,7 @@ class NotebookTools:
         kind = arguments.get("kind") or "code"
         if kind not in ("code", "markdown"):
             raise ToolError("`kind` must be code or markdown")
+        self._unlocked(pane, [], "add a cell", after)
         snapshot = CellSnapshot(after, str(arguments.get("source") or ""), kind, False, [])
         anchor = states[after - 1] if after else (states[0] if states else None)
         with self._focus_kept():
@@ -555,6 +580,7 @@ class NotebookTools:
         pane = self._pane(arguments)
         state = self._state(pane, arguments)
         label = state.label
+        self._unlocked(pane, [state], "delete")
         with self._focus_kept():
             await pane._remove_cells([state])
         return f"Removed {label}. The notebook has {len(pane.states)} cells now; the cells after it moved up one number"
@@ -793,6 +819,28 @@ class NotebookTools:
             return await checkpoints.act(pane, str(arguments.get("action") or ""), "" if cell is None else str(cell))
         except checkpoints.CheckpointError as error:
             raise ToolError(str(error)) from error
+
+    async def tool_fork(self, arguments: dict) -> str:
+        from . import forks
+
+        pane = self._pane(arguments)
+        cell, names, expressions = arguments.get("cell"), arguments.get("names"), arguments.get("expressions")
+        try:
+            return await forks.act(
+                self.app, pane, str(arguments.get("action") or ""), str(arguments.get("name") or ""), "" if cell is None else str(cell),
+                [str(name) for name in names] if isinstance(names, list) else None, [str(expression) for expression in expressions] if isinstance(expressions, list) else None,
+            )
+        except forks.ForkError as error:
+            raise ToolError(str(error)) from error
+
+    def _unlocked(self, pane, states: list, what: str, at: int | None = None) -> None:
+        """Refuse a change to a cell that a fork shares with its original (forks.py)."""
+        if pane.buffer.fork is not None:
+            from . import forks
+
+            reason = forks.refusal(pane, states, what, at)
+            if reason is not None:
+                raise ToolError(reason.replace(", then :fork sync here", ", then use fork with action sync"))
 
     def _stop_text(self, pane, view) -> str:
         from .agenttools import stop_text

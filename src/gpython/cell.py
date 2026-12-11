@@ -232,6 +232,8 @@ class CellState:
         self.last_defs: set[str] = set()
         self.missing: str | None = None
         self.checkpoint = None
+        self.locked = False
+        self.fork_mark = ""
         self.status = "idle"
         self.run_status = "idle"
         self.inputs_stale = False
@@ -272,6 +274,8 @@ class CellState:
         """New text for a cell with no editor in the window that changed it (exlines.py): the
         undo history cannot follow a change made outside the editor, so it starts afresh.
         Another window that has the cell on screen shows the new text."""
+        if self.locked:
+            return
         self._source = text
         self.history = None
         row, col = self.cursor
@@ -347,6 +351,14 @@ class CellState:
         self.checkpoint = record
         for widget in self.widgets:
             widget._render_header()
+
+    def set_fork_mark(self, mark: str, locked: bool) -> None:
+        """What a fork's header says of this cell (forks.py): shared with the original and locked, the fork point, changed."""
+        self.locked = locked
+        if mark != self.fork_mark:
+            self.fork_mark = mark
+            for widget in self.widgets:
+                widget._render_header()
 
     def set_status(self, status: str) -> None:
         if status == self.status:
@@ -675,6 +687,15 @@ class Cell(Vertical):
             widget._text_followed()
         return [widget._editor for widget in others]
 
+    def edit_refused(self) -> bool:
+        """True, with a note, for a cell of a fork that is shared with the original: its text is changed there."""
+        if not self.state.locked:
+            return False
+        from . import forks
+
+        forks.say_locked(self.pane or self, [self.state], "change")
+        return True
+
     def edit_done(self, edit) -> None:
         """The editor made `edit`: the editors of this cell in other windows make it too."""
         for editor in self._other_editors():
@@ -984,14 +1005,14 @@ class Cell(Vertical):
     def _render_header(self) -> None:
         state = self.state
         elapsed = int(time.perf_counter() - state._run_start) if state.status == "running" else 0
-        key = (state.kind, state.status, state.info, state.label, state.exec_count, state.duration, elapsed, self.selected, state.code_hidden, state.folded, self.show_timing, state.checkpoint is not None)
+        key = (state.kind, state.status, state.info, state.label, state.exec_count, state.duration, elapsed, self.selected, state.code_hidden, state.folded, self.show_timing, state.checkpoint is not None, state.fork_mark)
         if key == self._header_key:
             return
         self._header_key = key
         if state.kind == "markdown":
             palette = getattr(self.app, "palette", None)
             dim = palette.comment if palette is not None else "dim"
-            self._set_header(self._selected_style(Text.assemble(("¶ ", dim), (state.label, "bold"), ("  MARKDOWN", dim), (CHECKPOINT_MARK if state.checkpoint is not None else "", "bold"), ("  · folded (h shows)" if state.folded else "", "dim italic"))))
+            self._set_header(self._selected_style(Text.assemble(("¶ ", dim), (state.label, "bold"), ("  MARKDOWN", dim), (CHECKPOINT_MARK if state.checkpoint is not None else "", "bold"), (state.fork_mark, "dim"), ("  · folded (h shows)" if state.folded else "", "dim italic"))))
             return
         icon, style = STATUS_ICONS[state.status]
         palette = getattr(self.app, "palette", None)
@@ -1010,6 +1031,8 @@ class Cell(Vertical):
                 parts.append((f" {format_duration(state.duration)}", "dim"))
         if state.checkpoint is not None:
             parts.append((CHECKPOINT_MARK, "bold"))
+        if state.fork_mark:
+            parts.append((state.fork_mark, "dim"))
         parts.append(("  " + state.info, "dim"))
         if state.code_hidden:
             parts.append(("  · code hidden (h shows)", "dim italic"))

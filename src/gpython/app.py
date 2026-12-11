@@ -1265,6 +1265,11 @@ class GPython(App):
         except checkpoints.CheckpointError as error:
             self.notify(str(error), title="Checkpoints", severity="warning", timeout=8)
 
+    def _ex_fork(self, arg: str = "") -> None:
+        from . import forks
+
+        forks.ex(self, arg.strip())
+
     def _ex_run(self, arg: str = "") -> None:
         arg = arg.strip()
         if not arg:
@@ -1763,6 +1768,8 @@ class GPython(App):
             (("restore",), "Go back to the nearest checkpoint at or above this cell, else the nearest below (:restore 4: the one at c4): a fresh kernel with its variables, the cells up to it shown as run, the cells below out of date. Run on from there", lambda arg="": self._checkpoint("restore", arg)),
             (("checkpoints", "cks"), "List this notebook's checkpoints", lambda arg="": self._checkpoint("list")),
             (("experiments", "exp"), "The experiment log: every run, edit and python_eval an agent made on this notebook, newest last, with the source and output of that moment. enter shows an entry, f only this cell's entries, r gives the cell that entry's source again (u takes it back). :experiments 3 shows the tries of c3, :experiments clear empties the log", self._ex_experiments),
+            (("fork",), "Try other code from the same state. :fork NAME makes a fork at this cell: a notebook file next to this one (name.fork-NAME.ipynb) with its own kernel in the state of this cell; the cells up to it are shared and locked there, the cells below are its own. :fork compare [NAMES] [-- EXPR ...] shows run times and values side by side, :fork diff [NAME] what a fork changed, :fork pull [NAME] cN copies a fork's cell here, :fork promote makes the fork the original, :fork drop [NAME] deletes it, :fork sync takes the original's cells again, :fork restart goes back to the state the fork starts from", self._ex_fork),
+            (("forks",), "List the original and its forks with how their last run went; enter goes to one", lambda arg="": self._ex_fork("list")),
             (("img", "image"), "Show this cell's image on the full screen (v in cell mode; :img 2 shows the second). :img save [N] [file] saves it as PNG next to the notebook. :img open [N] opens it in the browser. :img save all and :img open all use all cells", self._ex_image),
             (("set",), "Options: vim novim lazy nolazy concurrent noconcurrent concurrency=N concurrent_verify noconcurrent_verify nu nonu time notime autoinstall noautoinstall statusbar nostatusbar markers nomarkers icons noicons cursor=bar|underline|block. Debugger history: debug_detail=full|balanced|lean|auto (full is the default; auto is full until 10,000 steps, then balanced), debug_history=200MB debug_events debug_thinning=on|off debug_repr_chars debug_strip_items debug_grid_size debug_stats=watched|cpu|off. debug_<key>? shows the current value", self._ex_set),
             (("clean",), "Save this .py file without its # %% lines. gpython keeps where the cells are in ~/.gpython. :set nomarkers does this for each file that you save", self._ex_clean),

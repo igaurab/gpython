@@ -9,6 +9,22 @@ this file as its notes.
 ## [Unreleased]
 
 ### Added
+- Forks: try different code from the same state, side by side. `:fork quicksort` on a cell
+  makes a fork there: a notebook file next to the original (`sort.ipynb` →
+  `sort.fork-quicksort.ipynb`) in a new tab, with its own kernel in the state of that cell, so
+  the slow cells above do not run again. The cells up to the fork point are shared with the
+  original and locked in the fork (`🔒` in the header; you change them in the original and
+  `:fork sync` takes them again), the cells below are the fork's own, and one that differs from
+  the original says `changed`. The title line says what is what: `⑂ quicksort ← sort.ipynb @ c4`
+  in a fork, `● original · 2 forks` in the original. `:forks` lists the original and its forks
+  with how their last run went; enter goes to one. `:fork compare -- accuracy len(result)` shows
+  run times and the values of expressions in each kernel side by side, `:fork diff` what a fork
+  changed, `:fork pull quicksort c6` copies a fork's cell into the original, `:fork promote`
+  makes the fork the original, `:fork drop` deletes it and `:fork restart` goes back to the
+  state the fork starts from. Each fork has a kernel and a copy of the data of its own; at most
+  4 are open at once (`max_kernels` in the `[fork]` table of the config). A value that cannot
+  be pickled does not cross into a fork: its cell runs again there. Agents have the same as the
+  `fork` tool and work in a fork by passing its file name as `notebook`.
 - The whole notebook in one answer for an agent: `notebook_overview` gives per cell the number,
   kind, state, run time, source (all of it, or the first 3 lines), one line of the output, the
   names it defines and uses and a checkpoint mark, as text or JSON.
