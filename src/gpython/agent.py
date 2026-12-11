@@ -23,7 +23,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Input, OptionList, Static
+from textual.widgets import OptionList, Static, TextArea
 
 from . import acp, agents
 
@@ -45,8 +45,12 @@ STOP_NOTES = {
     "max_turn_requests": "The agent stopped: it reached its limit of steps for one turn.",
     "refusal": "The agent refused this request.",
 }
-AGENT_KEYS = "enter send · /model · ctrl+c stop · esc notebook"
+AGENT_KEYS = "⏎ send · ^j line · / cmds · ^o steps · ^c stop · esc back"
 PERMISSION_KEYS = "press the number · esc refuse"
+INPUT_ROWS = 8
+POPUP_ROWS = 8
+GPYTHON_COMMANDS = {"model": "Choose the model (gpython)", "models": "List the models to choose from (gpython)"}
+NEW_LINE_KEYS = ("ctrl+j", "alt+enter", "shift+enter")
 
 
 class Entry:
@@ -56,9 +60,10 @@ class Entry:
         self.kind = kind
         self.text = text
         self.data: dict = {}
-        self.widget = Static(classes=f"agent-entry agent-{kind}")
+        self.widget = EntryView(self)
         self.dirty = True
         self.shown = True
+        self.folded = False
         self.turn = 0
 
     def renderable(self):
@@ -80,6 +85,54 @@ class Entry:
         if self.kind == "permission":
             return permission_picture(self.data)
         return Text(self.text, style="red" if self.kind == "error" else "dim")
+
+
+class EntryView(Static):
+    """An entry drawn as plain styled text at the panel's width. Textual selects and copies
+    only text, not Rich renderables such as Markdown, so the mouse can now take any of it.
+    The drawn text is kept until the entry changes or the width does (ctrl+o shows and hides
+    entries without drawing them again)."""
+
+    def __init__(self, entry: Entry) -> None:
+        super().__init__(classes=f"agent-entry agent-{entry.kind}")
+        self.entry = entry
+        self._width = 0
+        self._drawn: tuple[int, Text] | None = None
+
+    def redraw(self) -> None:
+        self._drawn = None
+        self.refresh(layout=True)
+
+    def get_content_height(self, container, viewport, width: int) -> int:
+        self._width = width
+        return super().get_content_height(container, viewport, width)
+
+    def render(self) -> Text:
+        width = self._width or self.content_size.width or 80
+        if self._drawn is None or self._drawn[0] != width:
+            self._drawn = (width, flat_text(self.entry.renderable(), width, self.app.console))
+        return self._drawn[1]
+
+
+def flat_text(renderable, width: int, console) -> Text:
+    """`renderable` laid out `width` columns wide, as one Text with its styles; lines lose trailing blanks."""
+    if isinstance(renderable, Text):
+        return renderable
+    lines = console.render_lines(renderable, console.options.update_width(max(1, width)), pad=False)
+    out = []
+    for line in lines:
+        text = Text.assemble(*((segment.text, segment.style) for segment in line if not segment.control))
+        text.rstrip()
+        out.append(text)
+    return Text("\n").join(out)
+
+
+def last_code_block(markdown: str) -> str | None:
+    """The text of the last fenced code block in `markdown`, None when it has none."""
+    import re
+
+    blocks = re.findall(r"^```[^\n]*\n(.*?)^```", markdown, flags=re.DOTALL | re.MULTILINE)
+    return blocks[-1].rstrip("\n") if blocks else None
 
 
 class OneLine:
@@ -166,42 +219,108 @@ def permission_picture(data: dict) -> Group | OneLine:
     return Group(head, choices)
 
 
-class AgentInput(Input):
-    """The line the user types to the agent. While the agent waits for a permission, a number
-    answers it; escape goes back to the notebook (or refuses the permission)."""
+class AgentInput(TextArea):
+    """What the user types to the agent: several lines, enter sends. While the agent waits for
+    a permission, a number answers it; escape goes back to the notebook (or refuses the permission).
+    A line starting with / lists the commands (gpython's and the agent's) above the box."""
 
     BINDINGS = [
-        Binding("ctrl+c", "stop_agent", show=False, priority=True),
+        Binding("ctrl+c", "stop_or_copy", show=False, priority=True),
+        Binding("super+c", "copy_selection", show=False, priority=True),
+        Binding("ctrl+o", "toggle_steps", show=False, priority=True),
         Binding("pageup", "scroll_log(-1)", show=False),
         Binding("pagedown", "scroll_log(1)", show=False),
     ]
 
     def __init__(self, panel: AgentPanel) -> None:
-        super().__init__(placeholder="Ask the agent about this notebook", classes="agent-input")
+        super().__init__(placeholder="Ask the agent about this notebook", classes="agent-input", soft_wrap=True, tab_behavior="focus")
         self.panel = panel
 
+    @property
+    def value(self) -> str:
+        return self.text
+
+    @value.setter
+    def value(self, text: str) -> None:
+        self.text = text
+        self.move_cursor(self.document.end)
+
     async def _on_key(self, event) -> None:
-        panel = self.panel
-        if panel.waiting_permission is not None and not self.value:
-            if event.key == "escape" or event.character in ("n", "N"):
-                event.stop()
-                event.prevent_default()
-                panel.answer_permission(None)
-                return
-            if event.character is not None and event.character.isdigit():
-                event.stop()
-                event.prevent_default()
-                panel.answer_permission(int(event.character))
-                return
+        if self._answers_permission(event) or self._picks_command(event.key):
+            event.stop()
+            event.prevent_default()
+            return
         if event.key == "escape":
             event.stop()
             event.prevent_default()
-            panel.leave()
+            self.panel.leave()
+            return
+        if event.key == "enter":
+            event.stop()
+            event.prevent_default()
+            self.panel.submit(self.text)
+            return
+        if event.key in NEW_LINE_KEYS:
+            event.stop()
+            event.prevent_default()
+            self.insert("\n")
             return
         await super()._on_key(event)
 
-    def action_stop_agent(self) -> None:
-        self.panel.stop_turn()
+    def _answers_permission(self, event) -> bool:
+        panel = self.panel
+        if panel.waiting_permission is None or self.text:
+            return False
+        if event.key == "escape" or event.character in ("n", "N"):
+            panel.answer_permission(None)
+            return True
+        if event.character is not None and event.character.isdigit():
+            panel.answer_permission(int(event.character))
+            return True
+        return False
+
+    def _picks_command(self, key: str) -> bool:
+        """up / down / tab / enter / escape while the command list shows."""
+        popup = self.panel.popup
+        if not popup.display:
+            return False
+        if key in ("up", "down"):
+            popup.action_cursor_up() if key == "up" else popup.action_cursor_down()
+            return True
+        if key in ("tab", "enter"):
+            name = self.panel.highlighted_command()
+            if name is None:
+                return False
+            if key == "enter" and self.text.strip() == f"/{name}":
+                self.panel.hide_commands()
+                return False
+            self.value = f"/{name} "
+            self.panel.hide_commands()
+            return True
+        if key == "escape":
+            self.panel.hide_commands()
+            return True
+        return False
+
+    def on_text_area_changed(self, event: TextArea.Changed) -> None:
+        event.stop()
+        self.panel.show_commands(self.text)
+
+    def action_stop_or_copy(self) -> None:
+        """ctrl+c: copy what is selected (in the transcript or in the box), else stop the agent."""
+        if not self.action_copy_selection():
+            self.panel.stop_turn()
+
+    def action_copy_selection(self) -> bool:
+        text = self.screen.get_selected_text() or self.selected_text
+        if not text:
+            return False
+        self.app.copy_to_clipboard(text)
+        self.app.notify(f"Copied {len(text)} characters")
+        return True
+
+    def action_toggle_steps(self) -> None:
+        self.panel.toggle_steps()
 
     def action_scroll_log(self, step: int) -> None:
         log = self.panel.log_box
@@ -302,8 +421,19 @@ class AgentPanel(Vertical, acp.Listener):
         margin: 0 1 0 0;
     }
     AgentPanel .agent-input {
-        height: 3;
+        height: auto;
+        max-height: 10;
         border: round $panel;
+        padding: 0 1;
+    }
+    AgentPanel .agent-commands {
+        height: auto;
+        max-height: 8;
+        border: round $panel;
+        display: none;
+    }
+    AgentPanel .agent-commands > .option-list--option-highlighted {
+        background: $accent 30%;
     }
     AgentPanel .agent-input:focus {
         border: round $accent;
@@ -341,6 +471,10 @@ class AgentPanel(Vertical, acp.Listener):
         self._model_shown = ""
         self.log_box = VerticalScroll(classes="agent-log")
         self.input = AgentInput(self)
+        self.popup = OptionList(classes="agent-commands")
+        self.commands: dict[str, str] = {}
+        self._choices: list[str] = []
+        self.steps_open = False
         self.keys = Static(AGENT_KEYS, classes="agent-keys")
 
     def compose(self) -> ComposeResult:
@@ -348,6 +482,7 @@ class AgentPanel(Vertical, acp.Listener):
             yield self.title
             yield self.model_label
         yield self.log_box
+        yield self.popup
         yield self.input
         yield self.keys
 
@@ -355,6 +490,7 @@ class AgentPanel(Vertical, acp.Listener):
         from . import config
 
         self.log_box.can_focus = False
+        self.popup.can_focus = False
         self._draw_title()
         width = config.load().get("agent.width")
         if isinstance(width, int) and not isinstance(width, bool):
@@ -460,7 +596,7 @@ class AgentPanel(Vertical, acp.Listener):
         self.entries.append(entry)
         at_end = self._at_end()
         self.log_box.mount(entry.widget)
-        entry.widget.update(entry.renderable())
+        entry.widget.redraw()
         entry.dirty = False
         if at_end:
             self.log_box.scroll_end(animate=False)
@@ -488,34 +624,50 @@ class AgentPanel(Vertical, acp.Listener):
         for entry in self.entries:
             if entry.dirty:
                 entry.dirty = False
-                entry.widget.update(entry.renderable())
+                entry.widget.redraw()
         if at_end:
             self.log_box.scroll_end(animate=False)
 
     def fold_turn(self) -> None:
-        """The turn is over: its tool calls and thoughts leave the conversation when their mode
-        is fold (`[agent] tools`, `thoughts`), and one line says how many calls there were."""
+        """The turn is over: its tool calls and thoughts step out of the conversation when their
+        mode is fold (`[agent] tools`, `thoughts`), and one line says what there was. They are
+        kept, hidden: ctrl+o shows them again."""
         folded = [e for e in self.entries if self._folds(e)]
         if not folded:
             return
-        at = self.entries.index(folded[0])
-        self.entries = [e for e in self.entries if not self._folds(e)]
         for entry in folded:
-            entry.shown = False
-            entry.widget.remove()
-        summary = calls_summary([e.data for e in folded if e.kind == "tool"])
-        if summary:
-            self._insert_note(at, summary)
+            entry.folded = True
+            entry.widget.display = self.steps_open
+        self._insert_note(self.entries.index(folded[0]), steps_summary(folded))
+
+    def toggle_steps(self) -> None:
+        """ctrl+o: show or hide the folded tool calls and thoughts of every turn, in one paint.
+        At the end of the conversation the view stays at the end; elsewhere the entry at the top
+        of the view stays where it is on screen, so the text being read does not jump."""
+        self.steps_open = not self.steps_open
+        log = self.log_box
+        at_end = self._at_end()
+        anchor = next((e for e in self.entries if not e.folded and e.widget.region.bottom > log.region.y), None)
+        offset = anchor.widget.region.y - log.region.y if anchor is not None else 0
+        with self.app.batch_update():
+            for entry in self.entries:
+                if entry.folded:
+                    entry.widget.display = self.steps_open
+            self.screen._refresh_layout()
+            if at_end:
+                log.scroll_to(y=log.max_scroll_y, animate=False, immediate=True)
+            elif anchor is not None:
+                log.scroll_to(y=log.scroll_y + anchor.widget.region.y - log.region.y - offset, animate=False, immediate=True)
 
     def _folds(self, entry: Entry) -> bool:
-        return entry.turn == self._turn_number and self.step_modes.get(entry.kind) == "fold"
+        return not entry.folded and entry.turn == self._turn_number and self.step_modes.get(entry.kind) == "fold"
 
     def _insert_note(self, at: int, text: str) -> None:
         """A note at position `at` of the conversation, not at its end."""
         note = Entry("note", text)
         note.turn = self._turn_number
         note.dirty = False
-        note.widget.update(note.renderable())
+        note.widget.redraw()
         after = self.entries[at].widget if at < len(self.entries) else None
         self.entries.insert(at, note)
         self.log_box.mount(note.widget, before=after)
@@ -645,6 +797,48 @@ class AgentPanel(Vertical, acp.Listener):
             )
         return note
 
+    def command_choices(self, typed: str) -> list[tuple[str, str]]:
+        """The commands whose name starts with what follows `/` in `typed`: gpython's, then the agent's."""
+        if not typed.startswith("/") or " " in typed or "\n" in typed:
+            return []
+        start = typed[1:].lower()
+        known = {**GPYTHON_COMMANDS, **{n: d for n, d in self.commands.items() if n not in GPYTHON_COMMANDS}}
+        return [(name, about) for name, about in known.items() if name.lower().startswith(start)]
+
+    def show_commands(self, typed: str) -> None:
+        """The list above the box while a / command is being typed; hidden otherwise."""
+        choices = self.command_choices(typed)
+        if not choices:
+            self.hide_commands()
+            return
+        room = max(len(name) for name, _ in choices) + 3
+        self.popup.set_options([Text.assemble((f"/{name}".ljust(room), "bold"), (about, "dim")) for name, about in choices])
+        self._choices = [name for name, _ in choices]
+        self.popup.highlighted = 0
+        self.popup.display = True
+
+    def hide_commands(self) -> None:
+        if self.popup.display:
+            self.popup.display = False
+
+    def highlighted_command(self) -> str | None:
+        at = self.popup.highlighted
+        return self._choices[at] if at is not None and 0 <= at < len(self._choices) else None
+
+    def copy_reply(self, what: str = "") -> None:
+        """:agent copy: the agent's last answer on the clipboard; :agent copy code, its last code block."""
+        reply = next((e.text for e in reversed(self.entries) if e.kind == "agent"), None)
+        if reply is None:
+            self.app.notify("The agent has not answered yet", severity="warning")
+            return
+        if what == "code":
+            reply = last_code_block(reply)
+            if reply is None:
+                self.app.notify("The last answer has no code block", severity="warning")
+                return
+        self.app.copy_to_clipboard(reply)
+        self.app.notify(f"Copied the agent's last {'code block' if what == 'code' else 'answer'}")
+
     def stop_turn(self) -> None:
         """ctrl+c: stop the agent's turn; a waiting permission is refused."""
         self.answer_permission(None)
@@ -654,6 +848,10 @@ class AgentPanel(Vertical, acp.Listener):
     def session_update(self, update: dict) -> None:
         if update.get("sessionUpdate") == "config_option_update":
             self._draw_title()
+        if update.get("sessionUpdate") == "available_commands_update":
+            self.commands = agent_commands(update.get("availableCommands"))
+            self.show_commands(self.input.text)
+            return
         shows = self.UPDATE_SHOWN.get(str(update.get("sessionUpdate")))
         if shows is not None:
             self._said += 1
@@ -744,13 +942,18 @@ class AgentPanel(Vertical, acp.Listener):
         last = stderr_tail.strip().splitlines()[-1:] or [""]
         self.note(f"The agent stopped (exit code {code}). {last[0]}  :agent starts it again".strip(), error=bool(code))
 
-    def on_input_submitted(self, event: Input.Submitted) -> None:
-        event.stop()
-        self.submit(event.value)
-
     async def on_unmount(self) -> None:
         if self.session is not None:
             await self.session.close()
+
+
+def agent_commands(listed) -> dict[str, str]:
+    """`availableCommands` of an ACP update as name -> description; entries without a name are left out."""
+    commands = {}
+    for item in listed if isinstance(listed, list) else []:
+        if isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"]:
+            commands[item["name"].lstrip("/")] = str(item.get("description") or "")
+    return commands
 
 
 def model_named(models: list[acp.Model], wanted: str) -> acp.Model | None:
@@ -759,6 +962,14 @@ def model_named(models: list[acp.Model], wanted: str) -> acp.Model | None:
     exact = [m for m in models if low in (m.value.lower(), m.name.lower())]
     partial = [m for m in models if low in m.value.lower() or low in m.name.lower()]
     return next(iter(exact + partial), None)
+
+
+def steps_summary(folded: list[Entry]) -> str:
+    """The line that stands for a turn's folded steps: its tool calls, whether it thought, and the key that shows them."""
+    parts = [calls_summary([e.data for e in folded if e.kind == "tool"])]
+    if any(e.kind == "thought" for e in folded):
+        parts.append("thought")
+    return " · ".join(part for part in parts if part) + "  (ctrl+o)"
 
 
 def calls_summary(calls: list[dict]) -> str:
