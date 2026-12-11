@@ -86,6 +86,9 @@ def outputs_to_ipynb(snapshot: list[tuple[str, object]], execution_count: int | 
     return outputs
 
 
+CHECKPOINT_MARK = " ⚑"
+
+
 @dataclass
 class CellSnapshot:
     """Everything needed to bring a deleted (or copied) cell back. A deleted cell also keeps its
@@ -228,6 +231,7 @@ class CellState:
         self.ran_source: str | None = None
         self.last_defs: set[str] = set()
         self.missing: str | None = None
+        self.checkpoint = None
         self.status = "idle"
         self.run_status = "idle"
         self.inputs_stale = False
@@ -337,6 +341,12 @@ class CellState:
             self.label = label
             for widget in self.widgets:
                 widget._render_header()
+
+    def set_checkpoint(self, record) -> None:
+        """The checkpoint made at this cell (checkpoints.py), or None; the header shows a mark for it."""
+        self.checkpoint = record
+        for widget in self.widgets:
+            widget._render_header()
 
     def set_status(self, status: str) -> None:
         if status == self.status:
@@ -974,14 +984,14 @@ class Cell(Vertical):
     def _render_header(self) -> None:
         state = self.state
         elapsed = int(time.perf_counter() - state._run_start) if state.status == "running" else 0
-        key = (state.kind, state.status, state.info, state.label, state.exec_count, state.duration, elapsed, self.selected, state.code_hidden, state.folded, self.show_timing)
+        key = (state.kind, state.status, state.info, state.label, state.exec_count, state.duration, elapsed, self.selected, state.code_hidden, state.folded, self.show_timing, state.checkpoint is not None)
         if key == self._header_key:
             return
         self._header_key = key
         if state.kind == "markdown":
             palette = getattr(self.app, "palette", None)
             dim = palette.comment if palette is not None else "dim"
-            self._set_header(self._selected_style(Text.assemble(("¶ ", dim), (state.label, "bold"), ("  MARKDOWN", dim), ("  · folded (h shows)" if state.folded else "", "dim italic"))))
+            self._set_header(self._selected_style(Text.assemble(("¶ ", dim), (state.label, "bold"), ("  MARKDOWN", dim), (CHECKPOINT_MARK if state.checkpoint is not None else "", "bold"), ("  · folded (h shows)" if state.folded else "", "dim italic"))))
             return
         icon, style = STATUS_ICONS[state.status]
         palette = getattr(self.app, "palette", None)
@@ -998,6 +1008,8 @@ class Cell(Vertical):
                 parts.append((f" [{state.exec_count}]", "dim"))
             if self.show_timing and state.duration is not None:
                 parts.append((f" {format_duration(state.duration)}", "dim"))
+        if state.checkpoint is not None:
+            parts.append((CHECKPOINT_MARK, "bold"))
         parts.append(("  " + state.info, "dim"))
         if state.code_hidden:
             parts.append(("  · code hidden (h shows)", "dim italic"))
