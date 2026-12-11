@@ -1217,6 +1217,28 @@ class GPython(App):
         runs = int(arg) if arg.strip().isdigit() else 1
         self.pane.run_worker(self.pane.time_cell(runs), group="run")
 
+    def _ex_checkpoint(self, arg: str = "") -> None:
+        word, _, rest = arg.strip().partition(" ")
+        if word in ("delete", "remove", "rm"):
+            self._checkpoint("delete", rest)
+        elif word in ("list", "ls"):
+            self._checkpoint("list")
+        elif word == "restore":
+            self._checkpoint("restore", rest)
+        else:
+            self._checkpoint("save", arg)
+
+    def _checkpoint(self, action: str, cell: str = "") -> None:
+        self.run_worker(self._checkpoint_action(self.pane, action, cell), group="checkpoint")
+
+    async def _checkpoint_action(self, pane, action: str, cell: str) -> None:
+        from . import checkpoints
+
+        try:
+            self.notify(await checkpoints.act(pane, action, cell), title="Checkpoints", timeout=8)
+        except checkpoints.CheckpointError as error:
+            self.notify(str(error), title="Checkpoints", severity="warning", timeout=8)
+
     def _ex_run(self, arg: str = "") -> None:
         arg = arg.strip()
         if not arg:
@@ -1711,6 +1733,9 @@ class GPython(App):
             (("stale", "runstale"), "Run the stale cells (the cells that are out of date)", lambda arg="": self.action_run_stale()),
             (("restart",), "Restart the kernel", lambda arg="": self.action_restart_kernel()),
             (("clear",), "Clear all outputs", lambda arg="": self.pane.clear_outputs()),
+            (("checkpoint", "ck"), "Keep the program's state up to this cell on disk: the variables of the cells up to it and what they show. The cell's header gets a ⚑. :checkpoint 4 makes it at c4, :checkpoint delete [N | all] removes it. :restore goes back to it", self._ex_checkpoint),
+            (("restore",), "Go back to the nearest checkpoint at or above this cell, else the nearest below (:restore 4: the one at c4): a fresh kernel with its variables, the cells up to it shown as run, the cells below out of date. Run on from there", lambda arg="": self._checkpoint("restore", arg)),
+            (("checkpoints", "cks"), "List this notebook's checkpoints", lambda arg="": self._checkpoint("list")),
             (("img", "image"), "Show this cell's image on the full screen (v in cell mode; :img 2 shows the second). :img save [N] [file] saves it as PNG next to the notebook. :img open [N] opens it in the browser. :img save all and :img open all use all cells", self._ex_image),
             (("set",), "Options: vim novim lazy nolazy concurrent noconcurrent concurrency=N concurrent_verify noconcurrent_verify nu nonu time notime autoinstall noautoinstall statusbar nostatusbar markers nomarkers icons noicons cursor=bar|underline|block. Debugger history: debug_detail=full|balanced|lean|auto (full is the default; auto is full until 10,000 steps, then balanced), debug_history=200MB debug_events debug_thinning=on|off debug_repr_chars debug_strip_items debug_grid_size debug_stats=watched|cpu|off. debug_<key>? shows the current value", self._ex_set),
             (("clean",), "Save this .py file without its # %% lines. gpython keeps where the cells are in ~/.gpython. :set nomarkers does this for each file that you save", self._ex_clean),

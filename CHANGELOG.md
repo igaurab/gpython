@@ -9,6 +9,15 @@ this file as its notes.
 ## [Unreleased]
 
 ### Added
+- Checkpoints: `:checkpoint` (`:ck`) keeps the program's state up to the current cell on disk:
+  the variables of the cells up to it and what those cells show. The cell's header gets a `⚑`.
+  `:restore` goes back to the nearest checkpoint (`:restore 4`: the one at c4): a fresh kernel
+  with those variables, the cells up to it shown as run, the cells below out of date, so you run
+  on from there without doing the slow cells again. A notebook has many checkpoints, one per
+  cell; they are still there after gpython was closed. `:checkpoints` lists them and
+  `:checkpoint delete [N | all]` removes them. A value that cannot be written to disk (an open
+  file, a generator) is left out and its cell runs again on restore. Agents have the same as the
+  `checkpoint` tool.
 - The agent panel: a coding agent beside the notebook. `:agent` (or `space a`) opens it and starts the agent;
   type what you want and press enter. The agent reads the cells, changes them, runs them on
   your kernel and looks at the variables, and you see each change at once (`u` takes a change

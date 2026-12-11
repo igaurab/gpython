@@ -78,6 +78,7 @@ class Buffer:
         self._kernel_started = False
         self._booted = asyncio.Event()
         self._run_lock = asyncio.Lock()
+        self.checkpoints_attached = False
         self._last_run_cid: str | None = None
         self.tried: set[str] = set()
         self.states: list[CellState] = []
@@ -265,6 +266,10 @@ class NotebookPane(Vertical):
         if self.path is not None and notebook.keeps_outputs_outside(self.path) and not self.other_views:
             await self._restore_outputs()
         await self._update_window()
+        if self.path is not None:
+            from . import checkpoints
+
+            checkpoints.attach_stored(self.buffer)
 
     async def _restore_outputs(self) -> None:
         """A .py notebook's stored outputs are read after the first frame (sidecar.py), then shown."""

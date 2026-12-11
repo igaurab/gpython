@@ -28,7 +28,7 @@ open notebook, on the live kernel. gpython has one panel and no code for any one
 
 `notebooks`, `cells_read`, `cell_edit` (whole source, or old/new), `cell_insert`, `cell_delete`,
 `cells_run` (numbers, all, stale; waits, default 120 s), `variables`, `variable_value`,
-`python_eval`, `kernel` (interrupt, restart), `notebook_save`. Cells are named by header
+`python_eval`, `kernel` (interrupt, restart), `notebook_save`, `checkpoint` (19-checkpoints.md). Cells are named by header
 number. Answers are text; plots come back as PNG blocks (4 per answer). Output is clipped to
 6000 characters per cell, start and end kept.
 

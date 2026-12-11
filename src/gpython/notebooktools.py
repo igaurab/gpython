@@ -32,7 +32,8 @@ INSTRUCTIONS = (
     "Python kernel. The user sees every change at once. Read cells with cells_read before you change them. "
     "Change the open notebook only with these tools: a change written to its file on disk does not reach "
     "the open window. Cell numbers change after cell_insert and cell_delete. Variables stay in the kernel "
-    "between runs, so run only the cells you need. Use python_eval to look at values without adding a cell."
+    "between runs, so run only the cells you need. Use python_eval to look at values without adding a cell. "
+    "Before a risky experiment, checkpoint with action save keeps the state; action restore goes back to it."
 )
 
 
@@ -95,6 +96,17 @@ SPECS = [
     ),
     _tool("kernel", "Interrupt the running cell, or restart the kernel (all variables are lost).", {"action": {"type": "string", "enum": ["interrupt", "restart"]}}, ("action",)),
     _tool("notebook_save", "Save the notebook to its file.", {}),
+    _tool(
+        "checkpoint",
+        "A save point for the program's state. `save` keeps on disk the variables of the cells up to `cell` and what "
+        "those cells show; the cells up to it must be up to date. `restore` goes back to it: a fresh kernel with those "
+        "variables, the cells up to it shown as run, the cells below out of date (leave `cell` out for the nearest "
+        "checkpoint at or above the cursor). Use it before an experiment that changes or loses values that take long "
+        "to compute. `list` shows the checkpoints, `delete` removes one (`cell` \"all\": every one). A value that "
+        "cannot be written to disk is left out; its cell runs again on restore.",
+        {"action": {"type": "string", "enum": ["save", "restore", "list", "delete"]}, "cell": {"type": "string", "description": 'Cell number as in its header: "3" is c3. Leave out for the cell the cursor is in.'}},
+        ("action",),
+    ),
 ]
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -375,6 +387,16 @@ class NotebookTools:
             await pane.restart_kernel()
             return "The kernel restarted. All variables are gone; run the cells again"
         raise ToolError("`action` must be interrupt or restart")
+
+    async def tool_checkpoint(self, arguments: dict) -> str:
+        from . import checkpoints
+
+        pane = self._pane(arguments)
+        cell = arguments.get("cell")
+        try:
+            return await checkpoints.act(pane, str(arguments.get("action") or ""), "" if cell is None else str(cell))
+        except checkpoints.CheckpointError as error:
+            raise ToolError(str(error)) from error
 
     async def tool_notebook_save(self, arguments: dict) -> str:
         pane = self._pane(arguments)
