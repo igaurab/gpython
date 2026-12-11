@@ -22,6 +22,8 @@ OUTPUT_LIMIT = 6000
 VALUE_LIMIT = 12000
 IMAGES_PER_ANSWER = 4
 RUN_TIMEOUT = 120
+POLL = 0.05
+UNDO_STEPS = 50
 
 NOTEBOOK = {"type": "string", "description": "Path or file name of an open notebook. Leave out for the notebook in the active window."}
 CELL = {"type": "integer", "description": "Cell number as in its header: 3 is c3."}
@@ -33,7 +35,10 @@ INSTRUCTIONS = (
     "Change the open notebook only with these tools: a change written to its file on disk does not reach "
     "the open window. Cell numbers change after cell_insert and cell_delete. Variables stay in the kernel "
     "between runs, so run only the cells you need. Use python_eval to look at values without adding a cell. "
-    "Before a risky experiment, checkpoint with action save keeps the state; action restore goes back to it."
+    "Before a risky experiment, checkpoint with action save keeps the state; action restore goes back to it. "
+    "Before you change a cell that others build on, graph shows which cells use what it defines. "
+    "A cell that calls input() waits: answer it with input_reply. "
+    "When the user asks what you changed, changes shows it; undo takes a change back."
 )
 
 
@@ -73,7 +78,8 @@ SPECS = [
     _tool(
         "cells_run",
         'Run cells and wait for them: "3", "1,4-6", "all", or "stale" for the cells that are out of date. '
-        "Cells they depend on that are out of date run first. Answers with each cell's state and output.",
+        "Cells they depend on that are out of date run first. Answers with each cell's state and output. "
+        "Answers at once when a cell asks for input (input(), getpass): reply with input_reply.",
         {
             "cells": {"type": "string", "description": 'Cell numbers, "all" or "stale".'},
             "timeout": {"type": "number", "description": f"Seconds to wait (default {RUN_TIMEOUT}). The run goes on after that; read the cells later."},
@@ -106,6 +112,44 @@ SPECS = [
         "cannot be written to disk is left out; its cell runs again on restore.",
         {"action": {"type": "string", "enum": ["save", "restore", "list", "delete"]}, "cell": {"type": "string", "description": 'Cell number as in its header: "3" is c3. Leave out for the cell the cursor is in.'}},
         ("action",),
+    ),
+    _tool(
+        "graph",
+        "How the cells depend on each other: for each cell the names it defines, uses and changes in place (mutates), "
+        "the cells it depends on and the cells that use what it defines. `used by` answers what goes out of date "
+        "when you change the cell. Worked out from the source; nothing runs.",
+        {"cells": CELLS},
+    ),
+    _tool(
+        "input_reply",
+        "Answer the cell that waits for input (input(), getpass). Sends `text` as the line the user would type, then "
+        "waits for the cell and answers with its state and output, or with the next prompt when it asks again.",
+        {"text": {"type": "string"}, "timeout": {"type": "number", "description": f"Seconds to wait for the cell after the answer (default {RUN_TIMEOUT})."}},
+        ("text",),
+    ),
+    _tool(
+        "undo",
+        "Take back the newest change of the notebook: a text edit, or a cell added, removed, moved or made markdown. "
+        "The timeline is shared with the user, so the newest change may be theirs; the answer says what was taken back.",
+        {"steps": {"type": "integer", "description": f"How many changes (default 1, at most {UNDO_STEPS})."}},
+    ),
+    _tool("redo", "Do again the change that undo took back. A new change to the notebook empties what can be redone.", {"steps": {"type": "integer", "description": "How many changes (default 1)."}}),
+    _tool(
+        "changes",
+        "What changed in the notebook since the mark: cells added, removed and moved, and a diff of each edited cell. "
+        "The mark is set at your first tool call on the notebook; `reset` sets it to now. Changes by the user count too.",
+        {"reset": {"type": "boolean", "description": "Set the mark to now."}},
+    ),
+    _tool(
+        "cell_output",
+        "The output of one cell beyond what cells_read shows. With nothing else: the first page, lines numbered. "
+        "`start_line` and `end_line` choose the lines. `search` returns the lines that contain a text, with their "
+        "numbers and the lines around them. `image` returns one picture of the cell (1 is the first).",
+        {
+            "cell": CELL, "start_line": {"type": "integer"}, "end_line": {"type": "integer"},
+            "search": {"type": "string"}, "image": {"type": "integer"},
+        },
+        ("cell",),
     ),
 ]
 
@@ -154,7 +198,10 @@ def image_block(png: bytes) -> dict:
 
 class NotebookTools:
     def __init__(self, app) -> None:
+        import weakref
+
         self.app = app
+        self._marks: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
     async def call(self, name: str, arguments: dict) -> dict:
         """Run one tool. Always answers in MCP's shape; a refusal is an answer with isError."""
@@ -162,6 +209,7 @@ class NotebookTools:
         if handler is None:
             return {"content": [text_block(f"Unknown tool: {name}")], "isError": True}
         try:
+            self._mark_new_notebooks()
             content = await handler(dict(arguments or {}))
         except ToolError as error:
             return {"content": [text_block(str(error))], "isError": True}
@@ -193,7 +241,27 @@ class NotebookTools:
             raise ToolError(f"No cell c{number}: the notebook has cells c1 to c{len(pane.states)}")
         return pane.states[number - 1]
 
-    def _report(self, state, outputs: bool = True) -> str:
+    def _mark_new_notebooks(self) -> None:
+        """The mark `changes` compares with: each notebook as it was at the first tool call after it opened."""
+        for pane in self._panes():
+            if pane.buffer not in self._marks:
+                self._set_mark(pane)
+
+    def _set_mark(self, pane) -> None:
+        import time
+
+        from .agenttools import snapshot
+
+        self._marks[pane.buffer] = (snapshot(pane.states), time.strftime("%H:%M:%S"))
+
+    def _asking(self, pane):
+        """The input() prompt this notebook has on screen, or None (variables.InputPrompt)."""
+        for view in pane.buffer.views:
+            if view._input_screen is not None:
+                return view._input_screen
+        return None
+
+    def _report(self, state, outputs: bool = True, asking=None) -> str:
         from .pane import needs_run
 
         status = "out of date" if state.kind == "code" and state.status in ("idle", "ok", "stale") and needs_run(state) and state.exec_count else state.status
@@ -201,21 +269,37 @@ class NotebookTools:
             status = "not run"
         took = f" {state.duration:.2f}s" if state.kind == "code" and state.duration is not None and status in ("ok", "error") else ""
         head = f"== {state.label} [{state.kind}] {status}{took}" if state.kind == "code" else f"== {state.label} [markdown]"
+        waits = asking is not None and state.status == "running" and asking.where == state.label
+        if waits:
+            head = head.replace("] running", "] waiting for input", 1)
         parts = [head, state.source]
         output = plain(state.output_text).rstrip() if outputs and state.kind == "code" else ""
         if output:
             parts += ["-- output", clipped(output)]
+        if len(output) > OUTPUT_LIMIT:
+            number = state.label.lstrip("c")
+            parts.append(
+                f"-- the whole output is {len(output.splitlines())} lines, {len(output)} characters: cell_output with cell {number} "
+                "reads it by `start_line` and `end_line`, or finds a text in it with `search`"
+            )
+        if waits:
+            parts.append(f"-- waits for {'a password' if asking.password else 'input'}, the prompt is {asking.prompt!r}: answer with input_reply")
         return "\n".join(parts)
 
-    def _answer(self, states: list, outputs: bool = True, lead: str = "") -> list[dict]:
-        text = "\n\n".join(self._report(state, outputs) for state in states)
+    def _answer(self, pane, states: list, outputs: bool = True, lead: str = "") -> list[dict]:
+        asking = self._asking(pane)
+        text = "\n\n".join(self._report(state, outputs, asking) for state in states)
         blocks = [text_block(f"{lead}\n\n{text}".strip() if lead else text)]
         if outputs:
             pictures = [(state, png) for state in states if state.kind == "code" for png in state.images]
             for state, png in pictures[:IMAGES_PER_ANSWER]:
                 blocks += [text_block(f"picture from {state.label}:"), image_block(png)]
             if len(pictures) > IMAGES_PER_ANSWER:
-                blocks.append(text_block(f"{len(pictures) - IMAGES_PER_ANSWER} more pictures not sent; read fewer cells to get them"))
+                cells = ", ".join(dict.fromkeys(state.label for state, _ in pictures[IMAGES_PER_ANSWER:]))
+                blocks.append(text_block(
+                    f"{len(pictures) - IMAGES_PER_ANSWER} more pictures not sent (in {cells}): "
+                    "cell_output with `cell` and `image` returns one, 1 is the cell's first picture"
+                ))
         return blocks
 
     async def tool_notebooks(self, arguments: dict) -> str:
@@ -233,7 +317,7 @@ class NotebookTools:
         pane = self._pane(arguments)
         states = [pane.states[i] for i in parse_cells(arguments.get("cells"), len(pane.states))]
         lead = f"{pane.path or '(untitled notebook)'}: {len(pane.states)} cells"
-        return self._answer(states, arguments.get("outputs", True) is not False, lead)
+        return self._answer(pane, states, arguments.get("outputs", True) is not False, lead)
 
     async def tool_cell_edit(self, arguments: dict) -> str:
         pane = self._pane(arguments)
@@ -319,16 +403,134 @@ class NotebookTools:
     async def _run(self, pane, states: list, timeout: float, lead: str = "") -> list[dict]:
         before = {s.cid: s.exec_count for s in pane.states}
         run = asyncio.ensure_future(pane.run_cells([s.cid for s in states]))
-        done, _ = await asyncio.wait({run}, timeout=timeout)
-        if done and run.exception() is not None:
+        ended = await self._settled(pane, timeout, run)
+        if ended == "done" and run.exception() is not None:
             raise run.exception()
         ran = [s for s in pane.states if s in states or s.exec_count != before.get(s.cid)]
-        if not done:
+        return self._answer(pane, ran, True, self._run_lead(pane, ran, ended, timeout, lead))
+
+    async def _settled(self, pane, timeout: float, run: asyncio.Future | None = None, answered=None) -> str:
+        """Wait for a run: "done" when it is over, "asks" when a cell waits for input (a prompt
+        other than `answered`, the one just replied to), "running" when `timeout` passed first.
+        Without `run` the run is one started earlier: it is over when the notebook's run lock is free."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while True:
+            if run is not None:
+                await asyncio.wait({run}, timeout=POLL)
+            else:
+                await asyncio.sleep(POLL)
+            if run.done() if run is not None else not pane._run_lock.locked():
+                return "done"
+            if self._asking(pane) not in (None, answered):
+                return "asks"
+            if loop.time() >= deadline:
+                return "running"
+
+    def _run_lead(self, pane, ran: list, ended: str, timeout: float, lead: str = "") -> str:
+        if ended == "asks":
+            lead = f"{lead} {self._asking(pane).where} waits for input and the run waits with it: answer with input_reply, or stop it with the kernel tool (interrupt).".strip()
+        elif ended == "running":
             lead = f"{lead} Still running after {timeout:g} s; the run goes on. Read the cells later, or use the kernel tool to interrupt.".strip()
         failed = [s.label for s in ran if s.status == "error"]
         if failed:
             lead = f"{lead} Failed: {', '.join(failed)}.".strip()
-        return self._answer(ran, True, lead)
+        return lead
+
+    async def tool_input_reply(self, arguments: dict) -> list[dict]:
+        pane = self._pane(arguments)
+        text = arguments.get("text")
+        if not isinstance(text, str):
+            raise ToolError("`text` must be the line to send; an empty text sends an empty line")
+        screen = self._asking(pane)
+        if screen is None:
+            raise ToolError("No cell waits for input")
+        if self.app.screen is not screen:
+            raise ToolError(f"{screen.where} waits for input, but another dialog is open over its prompt in gpython. Ask the user to close it")
+        waiting = [s for s in pane.states if s.label == screen.where]
+        await screen.dismiss(text)
+        timeout = _seconds(arguments.get("timeout"), RUN_TIMEOUT)
+        ended = await self._settled(pane, timeout, answered=screen)
+        return self._answer(pane, waiting, True, self._run_lead(pane, waiting, ended, timeout, f"Sent the answer to {screen.where}."))
+
+    async def tool_graph(self, arguments: dict) -> str:
+        from .agenttools import graph_text
+
+        pane = self._pane(arguments)
+        states = [pane.states[i] for i in parse_cells(arguments.get("cells"), len(pane.states))]
+        if not states:
+            return "The notebook has no cells"
+        return graph_text(pane.graph(), {s.cid: s.label for s in pane.states}, [s.cid for s in states])
+
+    async def tool_undo(self, arguments: dict) -> str:
+        return await self._history(arguments, redo=False)
+
+    async def tool_redo(self, arguments: dict) -> str:
+        return await self._history(arguments, redo=True)
+
+    async def _history(self, arguments: dict, redo: bool) -> str:
+        """Undo or redo `steps` entries of the notebook's timeline (pane.undo, the `u` key) and say what each one changed."""
+        from .agenttools import changes_text, snapshot
+
+        pane = self._pane(arguments)
+        steps = arguments.get("steps", 1)
+        if not _whole(steps) or not 1 <= steps <= UNDO_STEPS:
+            raise ToolError(f"`steps` must be a number from 1 to {UNDO_STEPS}")
+        word = "redo" if redo else "undo"
+        done: list[str] = []
+        with self._focus_kept():
+            while len(done) < steps and (pane._redo if redo else pane._undo):
+                before = snapshot(pane.states)
+                await (pane.redo() if redo else pane.undo())
+                changed = changes_text(before, snapshot(pane.states))
+                if changed:
+                    done.append(changed)
+        if not done:
+            raise ToolError(f"Nothing to {word}")
+        head = f"{'Did again' if redo else 'Took back'} {len(done)} change{'s' if len(done) > 1 else ''}, the newest first. Each one as it changed the notebook:"
+        tail = f"\n\nNothing more to {word}" if len(done) < steps else ""
+        return clipped(f"{head}\n\n" + "\n\n".join(done), VALUE_LIMIT) + tail
+
+    async def tool_changes(self, arguments: dict) -> str:
+        from .agenttools import changes_text, snapshot
+
+        pane = self._pane(arguments)
+        if arguments.get("reset") is True:
+            self._set_mark(pane)
+            return "The mark is set: changes count from now"
+        before, since = self._marks[pane.buffer]
+        changed = changes_text(before, snapshot(pane.states))
+        if not changed:
+            return f"Nothing changed in the cells since the mark ({since})"
+        return clipped(f"Changes since the mark ({since}), cell numbers as they are now:\n\n{changed}", VALUE_LIMIT)
+
+    def _picture(self, state, image) -> list[dict]:
+        pictures = state.images
+        if not _whole(image) or not 1 <= image <= len(pictures):
+            raise ToolError(f"{state.label} has {len(pictures)} pictures" + (f": `image` must be from 1 to {len(pictures)}" if pictures else ""))
+        return [text_block(f"picture {image} of {len(pictures)} from {state.label}:"), image_block(pictures[image - 1])]
+
+    async def tool_cell_output(self, arguments: dict) -> list[dict] | str:
+        from .agenttools import output_page, output_search
+
+        pane = self._pane(arguments)
+        state = self._state(pane, arguments)
+        if state.kind != "code":
+            raise ToolError(f"{state.label} is a markdown cell: it has no output")
+        if arguments.get("image") is not None:
+            return self._picture(state, arguments["image"])
+        output = plain(state.output_text).rstrip()
+        pictures = len(state.images)
+        if not output:
+            return f"{state.label} has no text output" + (f"; it has {pictures} pictures (`image`)" if pictures else "")
+        search = arguments.get("search")
+        if search:
+            return f"{state.label} output: " + output_search(output, str(search))
+        count = len(output.splitlines())
+        start, end = arguments.get("start_line", 1), arguments.get("end_line")
+        if not _whole(start) or not 1 <= start <= count or (end is not None and (not _whole(end) or end < start)):
+            raise ToolError(f"The output of {state.label} has lines 1 to {count}: `start_line` must be one of them and `end_line` not before it")
+        return f"{state.label} output: " + output_page(output, start, end)
 
     async def tool_variables(self, arguments: dict) -> str:
         pane = self._pane(arguments)
@@ -404,6 +606,10 @@ class NotebookTools:
             raise ToolError("This notebook has no file name yet. Ask the user to save it with :w NAME")
         pane.write_file()
         return f"Saved {pane.path}"
+
+
+def _whole(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _seconds(value, default: float) -> float:

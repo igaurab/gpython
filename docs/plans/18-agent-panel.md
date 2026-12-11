@@ -28,9 +28,12 @@ open notebook, on the live kernel. gpython has one panel and no code for any one
 
 `notebooks`, `cells_read`, `cell_edit` (whole source, or old/new), `cell_insert`, `cell_delete`,
 `cells_run` (numbers, all, stale; waits, default 120 s), `variables`, `variable_value`,
-`python_eval`, `kernel` (interrupt, restart), `notebook_save`, `checkpoint` (19-checkpoints.md). Cells are named by header
+`python_eval`, `kernel` (interrupt, restart), `notebook_save`, `checkpoint` (19-checkpoints.md),
+`graph` (defines / uses / mutates, depends on, used by), `input_reply` (answers `input()`),
+`undo`, `redo`, `changes` (diff since a mark), `cell_output` (one cell's output by lines, by
+search, one picture) (21-agent-tools.md). Cells are named by header
 number. Answers are text; plots come back as PNG blocks (4 per answer). Output is clipped to
-6000 characters per cell, start and end kept.
+6000 characters per cell, start and end kept; the answer says how `cell_output` reads the rest.
 
 ## Decisions
 
