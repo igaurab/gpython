@@ -8,7 +8,8 @@ on every platform) and answers each tool call through `NotebookTools` on the app
 A connection must begin with the link's token, a random secret. The MCP server gets the
 address and the token in the environment variable GPYTHON_AGENT_LINK when gpython starts the
 agent itself, and from the link file (~/.gpython/links/<pid>.json, readable by the user only)
-when an agent started somewhere else runs `gpython mcp`.
+when an agent started somewhere else runs `gpython mcp`. `gpython serve FILE` (serve.py) is a
+gpython with no window whose link is open from the start.
 
 Lines are JSON. The server sends {"token": ...} first, then {"id", "tool", "arguments"} per
 call, and gets back {"id", "result"} with the tool's answer in MCP's shape.
@@ -32,9 +33,10 @@ def links_folder() -> Path:
 
 
 class AgentLink:
-    def __init__(self, tools, cwd: Path) -> None:
+    def __init__(self, tools, cwd: Path, files: list[Path] | None = None) -> None:
         self.tools = tools
         self.cwd = Path(cwd)
+        self.files = [str(Path(file).resolve()) for file in files or []]
         self.token = secrets.token_hex(16)
         self.port = 0
         self._server: asyncio.AbstractServer | None = None
@@ -58,7 +60,7 @@ class AgentLink:
             target = folder / f"{os.getpid()}.json"
             handle = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(handle, "w", encoding="utf-8") as out:
-                json.dump({"pid": os.getpid(), "address": self.address, "cwd": str(self.cwd)}, out)
+                json.dump({"pid": os.getpid(), "address": self.address, "cwd": str(self.cwd), "files": self.files}, out)
             self._file = target
         except OSError:
             self._file = None
@@ -127,12 +129,16 @@ def live_links() -> list[dict]:
     return found
 
 
-def find_address(cwd: Path) -> str | None:
+def find_address(cwd: Path, file: Path | None = None) -> str | None:
     """The address for `gpython mcp`: from the environment, else the running gpython whose
-    folder holds `cwd` (or is inside it), else the newest one."""
+    folder holds `cwd` (or is inside it), else the newest one. With `file` (`gpython mcp FILE`)
+    only a gpython that had that notebook open when its link opened will do."""
     if os.environ.get(ENV):
         return os.environ[ENV]
     links = live_links()
+    if file is not None:
+        wanted = str(Path(file).resolve())
+        return next((entry["address"] for entry in links if wanted in entry.get("files", [])), None)
     here = Path(cwd).resolve()
     for entry in links:
         there = Path(entry.get("cwd", "")).resolve()

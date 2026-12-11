@@ -85,3 +85,5 @@ The mouse drags the panel's left edge to resize it; the width is kept as `[agent
 - Own kernel for the agent as an option?
 - Merge the debugger tools and autoread from `agent-experiments`?
 - Should `:agent link` be on at start (a config key), so an outside agent always finds gpython?
+
+No window: `gpython serve FILE` and `gpython mcp FILE`, see 22-headless.md.

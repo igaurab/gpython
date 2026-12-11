@@ -8,6 +8,12 @@ agent in its own agent panel; an agent in another terminal can use it too:
     claude mcp add gpython -- gpython mcp
     codex mcp add gpython -- gpython mcp
 
+With a file, `gpython mcp FILE`, no window is needed: when no gpython has that notebook open,
+this program starts one without a window (`gpython serve`, serve.py) and uses it, so an agent
+can work on a notebook with no human at all:
+
+    claude mcp add notebook -- gpython mcp analysis.ipynb
+
 The program is small on purpose: no textual, no kernel, plain blocking sockets, one thread
 per tool call so that a long run does not hold up the next call.
 """
@@ -25,6 +31,7 @@ from .notebooktools import INSTRUCTIONS, SPECS
 
 PROTOCOL_VERSION = "2025-06-18"
 METHOD_NOT_FOUND = -32601
+START_TIMEOUT = 90
 NOT_OPEN = (
     "gpython is not open, or its agent link is off. Open the notebook with gpython and type :agent link "
     "(or open the agent panel with :agent), then call the tool again."
@@ -35,7 +42,9 @@ class Link:
     """The connection to the running gpython. It is opened on the first tool call and again
     after it was lost, so the agent can be started before gpython is."""
 
-    def __init__(self) -> None:
+    def __init__(self, file: Path | None = None) -> None:
+        self.file = file
+        self._notebook = None
         self._socket: socket.socket | None = None
         self._reader = None
         self._lock = threading.Lock()
@@ -43,7 +52,9 @@ class Link:
         self._next_id = 0
 
     def _connect(self) -> None:
-        address = agentlink.find_address(Path.cwd())
+        address = agentlink.find_address(Path.cwd(), self.file)
+        if address is None and self.file is not None:
+            address = self._start_notebook()
         if address is None:
             raise ConnectionError(NOT_OPEN)
         port, _, token = address.partition(":")
@@ -52,6 +63,26 @@ class Link:
         self._socket.sendall(json.dumps({"token": token}).encode() + b"\n")
         self._reader = self._socket.makefile("rb")
         threading.Thread(target=self._read, args=(self._reader, self._socket), daemon=True).start()
+
+    def _start_notebook(self) -> str | None:
+        """Start a gpython with no window on the file (serve.py) and wait for its link's address.
+        It ends when this program does: its standard input is a pipe that closes with us."""
+        import subprocess
+
+        if self._notebook is not None:
+            self._notebook.kill()
+        code = "import sys; sys.argv = ['gpython', 'serve', '--child', sys.argv[1]]; from gpython import main; main()"
+        self._notebook = subprocess.Popen(
+            [sys.executable, "-c", code, str(self.file)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        )
+        found: list[bytes] = []
+        waiter = threading.Thread(target=lambda: found.append(self._notebook.stdout.readline()), daemon=True)
+        waiter.start()
+        waiter.join(START_TIMEOUT)
+        try:
+            return json.loads(found[0])["address"] if found else None
+        except (ValueError, KeyError, TypeError):
+            return None
 
     def _read(self, reader, connection: socket.socket) -> None:
         try:
@@ -81,7 +112,7 @@ class Link:
                 self._socket.sendall(json.dumps({"id": self._next_id, "tool": tool, "arguments": arguments}).encode() + b"\n")
         except (OSError, ValueError):
             self._socket = None
-            return refusal(NOT_OPEN)
+            return refusal(NOT_OPEN if self.file is None else f"gpython could not open {self.file} without a window. Run `gpython serve {self.file}` in a terminal to see why")
         slot["done"].wait()
         return slot["result"] or refusal("gpython closed before it answered. " + NOT_OPEN)
 
@@ -91,8 +122,8 @@ def refusal(text: str) -> dict:
 
 
 class Server:
-    def __init__(self, out=None) -> None:
-        self.link = Link()
+    def __init__(self, out=None, file: Path | None = None) -> None:
+        self.link = Link(file)
         self.out = out or sys.stdout
         self._write_lock = threading.Lock()
 
@@ -141,7 +172,8 @@ class Server:
                 self.handle(message)
 
 
-def main() -> None:
+def main(arguments: list[str] | None = None) -> None:
     for stream in (sys.stdin, sys.stdout):
         stream.reconfigure(encoding="utf-8")
-    Server().serve(sys.stdin)
+    file = Path(arguments[0]) if arguments else None
+    Server(file=file).serve(sys.stdin)
