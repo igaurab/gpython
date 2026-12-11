@@ -9,6 +9,11 @@ this file as its notes.
 ## [Unreleased]
 
 ### Added
+- gpython without a window, for agents. `gpython mcp FILE` gives a coding agent the notebook
+  tools on a notebook that nobody has open: gpython opens it without a window, runs its kernel
+  and ends when the agent does (`claude mcp add notebook -- gpython mcp analysis.ipynb`). The
+  agent saves with its `notebook_save` tool. `gpython serve FILE ...` does the same from a
+  terminal and stays until ctrl+c; `gpython mcp` in that folder reaches it.
 - Checkpoints: `:checkpoint` (`:ck`) keeps the program's state up to the current cell on disk:
   the variables of the cells up to it and what those cells show. The cell's header gets a `⚑`.
   `:restore` goes back to the nearest checkpoint (`:restore 4`: the one at c4): a fresh kernel

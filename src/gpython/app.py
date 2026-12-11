@@ -943,7 +943,8 @@ class GPython(App):
             from .agentlink import AgentLink
             from .notebooktools import NotebookTools
 
-            link = AgentLink(NotebookTools(self), Path.cwd())
+            files = [pane.path for pane in self.workspace.notebooks() if pane.path is not None]
+            link = AgentLink(NotebookTools(self), Path.cwd(), files)
             await link.start()
             self._agent_link = link
         return self._agent_link

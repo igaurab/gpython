@@ -6,7 +6,8 @@ import sys
 from pathlib import Path
 
 USAGE = """usage: gpython [--version] [--no-vim] [--theme NAME] [--groups] [uv flags] [FILE | DIR ...]
-       gpython mcp
+       gpython mcp [FILE]
+       gpython serve FILE ...
        gpython --update [stable|dev]
        gpython --scratchpad DIR
        gpython --install-completions
@@ -41,6 +42,12 @@ automatically; `# %%` markers and .ipynb files are honoured.
                      stdin and stdout). gpython starts it for the agent in its own panel (:agent).
                      For an agent in another terminal, type :agent link in gpython, then:
                      claude mcp add gpython -- gpython mcp
+  mcp FILE           the same for a notebook that nobody has open: gpython opens FILE without a
+                     window and the agent works on it alone (it saves with its notebook_save tool):
+                     claude mcp add notebook -- gpython mcp analysis.ipynb
+  serve FILE ...     open the notebooks without a window, for agents: the kernel runs and the
+                     notebook tools are open at once. `gpython mcp` in the same folder (or
+                     `gpython mcp FILE`) reaches it. ctrl+c ends it; nothing is saved on the way out
 
 In a uv project (pyproject.toml) the kernel runs in the project's environment through
 `uv run --with ipykernel`; ipykernel comes from uv's cache, never into the project.
@@ -218,11 +225,15 @@ SETUP_COMMANDS = (
 
 
 def main() -> None:
-    if sys.argv[1:] == ["mcp"]:
+    if sys.argv[1:2] == ["mcp"]:
         from . import mcpserver
 
-        mcpserver.main()
+        mcpserver.main(sys.argv[2:])
         return
+    if sys.argv[1:2] == ["serve"]:
+        from . import serve
+
+        sys.exit(serve.main(sys.argv[2:]))
     opts = parse_args(sys.argv[1:])
     if opts["help"]:
         print(USAGE)
