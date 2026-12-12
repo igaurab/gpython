@@ -126,6 +126,14 @@ def _split_last(tree: ast.Module) -> tuple[ast.Module, ast.Expression | None]:
     return tree, None
 
 
+def _name_cell_file(filename: str, cid: str) -> None:
+    """Tell the debugger which cell this code file is, as the pre_run_cell hook does for a cell
+    that runs alone: a frame in it is then shown as a frame of that cell."""
+    debugger = sys.modules.get("_gpython_debug")
+    if debugger is not None:
+        debugger.cell_files[filename] = cid
+
+
 class GroupRunner:
     """Runs the cells of one group on threads and reports each one with begin / end markers."""
 
@@ -194,6 +202,7 @@ class GroupRunner:
                 self.mark(cid, "begin")
                 router.last = cid
             filename = self.shell.compile.cache(code, 0, raw)
+            _name_cell_file(filename, cid)
             body, last = _split_last(ast.parse(code, filename))
             exec(compile(body, filename, "exec"), self.namespace)
             if last is not None and not raw.rstrip().endswith(";"):
