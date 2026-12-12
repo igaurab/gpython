@@ -357,7 +357,7 @@ def test_the_fork_tool_lets_an_agent_work_in_a_fork_by_its_file_name(tmp_path):
         dropped = await tools.call("fork", {"action": "drop", "name": "quick"})
         assert not dropped["isError"] and not (tmp_path / "sort.fork-quick.ipynb").exists()
         assert app.pane is original and len(app.workspace.notebooks()) == 1
-        assert "fork" in [spec["name"] for spec in notebooktools.SPECS] and notebooktools.SPECS[-1]["name"] == "fork"
+        assert "fork" in [spec["name"] for spec in notebooktools.SPECS]
 
     ui(tmp_path, test)
 

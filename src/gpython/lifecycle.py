@@ -162,17 +162,25 @@ async def edit_cells(tools, pane, edits) -> str:
     if not isinstance(edits, list) or not edits:
         raise ToolError("`edits` must be a list like [{\"cell\": 2, \"old\": \"a\", \"new\": \"b\"}, {\"cell\": 5, \"source\": \"...\"}]")
     texts: dict[str, str] = {}
+    pieces: dict[str, list] = {}
     touched: dict[str, object] = {}
     for number, edit in enumerate(edits, 1):
         try:
             if not isinstance(edit, dict):
                 raise ToolError("it must be an object with `cell` and `source`, or `cell`, `old` and `new`")
             state = tools._state(pane, edit)
+            if edit.get("source") is not None:
+                tools._unread_refused(pane, state)
+            pieces.setdefault(state.cid, []).append((edit.get("old"), edit.get("new")) if edit.get("source") is None else None)
             texts[state.cid] = edited_text(texts.get(state.cid, state.source), edit, state.label)
             touched[state.cid] = state
         except ToolError as error:
             raise ToolError(f"Edit {number} of {len(edits)} cannot be done: {error}. Nothing was changed") from None
     changed = [state for cid, state in touched.items() if texts[cid] != state.source]
+    tools._unlocked(pane, changed, "change")
+    if changed and (review := tools._review()) is not None:
+        one_piece = {cid: found[0] for cid, found in pieces.items() if len(found) == 1 and found[0] is not None}
+        return review.propose_edits(pane, [(state, texts[state.cid], *one_piece.get(state.cid, (None, None))) for state in changed])
     for state in changed:
         await tools._set_source(pane, state, texts[state.cid])
     same = [state.label for state in touched.values() if state not in changed]

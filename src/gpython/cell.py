@@ -234,6 +234,7 @@ class CellState:
         self.checkpoint = None
         self.locked = False
         self.fork_mark = ""
+        self.marks = None
         self.status = "idle"
         self.run_status = "idle"
         self.inputs_stale = False
@@ -276,6 +277,7 @@ class CellState:
         Another window that has the cell on screen shows the new text."""
         if self.locked:
             return
+        self.edited_by_hand()
         self._source = text
         self.history = None
         row, col = self.cursor
@@ -359,6 +361,18 @@ class CellState:
             self.fork_mark = mark
             for widget in self.widgets:
                 widget._render_header()
+
+    def set_marks(self, marks) -> None:
+        """What an agent and the user left on this cell (cellmarks.py), or None; the header shows it."""
+        if marks != self.marks:
+            self.marks = marks
+            for widget in self.widgets:
+                widget._render_header()
+
+    def edited_by_hand(self) -> None:
+        """The text changes outside an agent's tool: the mark that names the agent that wrote it goes."""
+        if self.marks is not None and self.marks.agent:
+            self.set_marks(self.marks.without_agent())
 
     def set_status(self, status: str) -> None:
         if status == self.status:
@@ -672,6 +686,7 @@ class Cell(Vertical):
 
     def text_batch_started(self) -> None:
         """The editor began a new undo step: it goes on the notebook's undo timeline."""
+        self.state.edited_by_hand()
         pane = self.pane
         if pane is not None:
             pane.text_edited(self.state)
@@ -703,6 +718,7 @@ class Cell(Vertical):
 
     def history_stepped(self, edits, redo: bool) -> None:
         """The editor undid or redid `edits` (the history is shared): the other windows follow."""
+        self.state.edited_by_hand()
         for editor in self._other_editors():
             editor.mirror_history_step(edits, redo)
 
@@ -1005,14 +1021,14 @@ class Cell(Vertical):
     def _render_header(self) -> None:
         state = self.state
         elapsed = int(time.perf_counter() - state._run_start) if state.status == "running" else 0
-        key = (state.kind, state.status, state.info, state.label, state.exec_count, state.duration, elapsed, self.selected, state.code_hidden, state.folded, self.show_timing, state.checkpoint is not None, state.fork_mark)
+        key = (state.kind, state.status, state.info, state.label, state.exec_count, state.duration, elapsed, self.selected, state.code_hidden, state.folded, self.show_timing, state.checkpoint is not None, state.fork_mark, state.marks)
         if key == self._header_key:
             return
         self._header_key = key
         if state.kind == "markdown":
             palette = getattr(self.app, "palette", None)
             dim = palette.comment if palette is not None else "dim"
-            self._set_header(self._selected_style(Text.assemble(("¶ ", dim), (state.label, "bold"), ("  MARKDOWN", dim), (CHECKPOINT_MARK if state.checkpoint is not None else "", "bold"), (state.fork_mark, "dim"), ("  · folded (h shows)" if state.folded else "", "dim italic"))))
+            self._set_header(self._selected_style(Text.assemble(("¶ ", dim), (state.label, "bold"), ("  MARKDOWN", dim), (CHECKPOINT_MARK if state.checkpoint is not None else "", "bold"), (state.fork_mark, "dim"), (state.marks.header if state.marks is not None else "", "italic"), ("  · folded (h shows)" if state.folded else "", "dim italic"))))
             return
         icon, style = STATUS_ICONS[state.status]
         palette = getattr(self.app, "palette", None)
@@ -1033,6 +1049,8 @@ class Cell(Vertical):
             parts.append((CHECKPOINT_MARK, "bold"))
         if state.fork_mark:
             parts.append((state.fork_mark, "dim"))
+        if state.marks is not None:
+            parts.append((state.marks.header, "italic"))
         parts.append(("  " + state.info, "dim"))
         if state.code_hidden:
             parts.append(("  · code hidden (h shows)", "dim italic"))

@@ -978,6 +978,8 @@ class GPython(App):
             self._agent_option(setting, value.strip())
         elif setting in ("permission", "permissions", "destructive"):
             self._agent_permission(setting, value.strip())
+        elif setting in ("review", "marks"):
+            self._agent_review(setting, value.strip())
         elif setting in ("model", "models"):
             (await self.show_agent()).choose_model(value.strip())
         elif setting == "copy":
@@ -1043,6 +1045,46 @@ class GPython(App):
         from .expview import open_experiments
 
         await open_experiments(self, self.pane, arg)
+
+    def _agent_review(self, setting: str, value: str) -> None:
+        """:agent review on|off (review.py): an agent's edits wait for the user's accept. :agent
+        marks clear: no cell says an agent wrote it (cellmarks.py). With no value, what is set now."""
+        from . import cellmarks, permissions, review
+
+        if setting == "marks":
+            if value != "clear":
+                self.notify(":agent marks takes clear: it removes the ✎ marks of the cells agents wrote", severity="warning")
+            else:
+                self.notify(f"{cellmarks.clear_agents(self.pane.buffer)} agent marks removed")
+        elif not value:
+            self.notify(review.describe_mode(), timeout=8)
+        elif value in permissions.SWITCH_WORDS:
+            review.set_on(permissions.SWITCH_WORDS[value])
+            self.notify(f"Agents: {review.describe_mode()}", timeout=8)
+        else:
+            self.notify(":agent review takes on or off", severity="warning")
+
+    async def _ex_proposals(self, arg: str = "") -> None:
+        from .proposalview import open_proposals
+
+        open_proposals(self, self.pane)
+
+    async def _ex_decide(self, accepted: bool, arg: str = "") -> None:
+        """:accept and :reject: decide an agent's proposal without the list (review.py)."""
+        from . import review
+
+        try:
+            self.notify(await review.decide_command(self, self.pane, accepted, arg), title="Proposals", timeout=6)
+        except review.ReviewError as error:
+            self.notify(str(error), title="Proposals", severity="warning", timeout=8)
+
+    def _ex_note(self, arg: str = "") -> None:
+        """:note TEXT leaves a note on this cell for the agent, :note shows it, :note clear removes it (cellmarks.py)."""
+        from . import cellmarks
+
+        cell = self.pane.current_cell()
+        if cell is not None:
+            self.notify(cellmarks.note_command(self.pane.buffer, cell.state, arg), title="Note", timeout=8)
 
     async def _open_agent_link(self) -> None:
         link = await self.agent_link()
@@ -1768,6 +1810,10 @@ class GPython(App):
             (("restore",), "Go back to the nearest checkpoint at or above this cell, else the nearest below (:restore 4: the one at c4): a fresh kernel with its variables, the cells up to it shown as run, the cells below out of date. Run on from there", lambda arg="": self._checkpoint("restore", arg)),
             (("checkpoints", "cks"), "List this notebook's checkpoints", lambda arg="": self._checkpoint("list")),
             (("experiments", "exp"), "The experiment log: every run, edit and python_eval an agent made on this notebook, newest last, with the source and output of that moment. enter shows an entry, f only this cell's entries, r gives the cell that entry's source again (u takes it back). :experiments 3 shows the tries of c3, :experiments clear empties the log", self._ex_experiments),
+            (("proposals", "props"), "The changes an agent proposed while :agent review is on, with the diff of each: a accepts, x rejects, A accepts all, X rejects all, enter goes to the cell", self._ex_proposals),
+            (("accept",), "Accept the agent's proposal on this cell: the change is made, u takes it back. :accept 3 accepts proposal #3, :accept all every one", lambda arg="": self._ex_decide(True, arg)),
+            (("reject",), "Reject the agent's proposal on this cell: nothing changes and the agent is told. :reject 3 rejects proposal #3, :reject all every one", lambda arg="": self._ex_decide(False, arg)),
+            (("note",), "Leave a note on this cell for the agent: :note make this faster. The header shows ✉ note and the agent sees the text when it reads the cell. :note shows it, :note clear removes it", self._ex_note),
             (("fork",), "Try other code from the same state. :fork NAME makes a fork at this cell: a notebook file next to this one (name.fork-NAME.ipynb) with its own kernel in the state of this cell; the cells up to it are shared and locked there, the cells below are its own. :fork compare [NAMES] [-- EXPR ...] shows run times and values side by side, :fork diff [NAME] what a fork changed, :fork pull [NAME] cN copies a fork's cell here, :fork promote makes the fork the original, :fork drop [NAME] deletes it, :fork sync takes the original's cells again, :fork restart goes back to the state the fork starts from", self._ex_fork),
             (("forks",), "List the original and its forks with how their last run went; enter goes to one", lambda arg="": self._ex_fork("list")),
             (("img", "image"), "Show this cell's image on the full screen (v in cell mode; :img 2 shows the second). :img save [N] [file] saves it as PNG next to the notebook. :img open [N] opens it in the browser. :img save all and :img open all use all cells", self._ex_image),
@@ -1777,7 +1823,7 @@ class GPython(App):
             (("time", "timing"), "Show or hide the run time in each cell header (t in cell mode; gpython keeps the setting)", lambda arg="": self.set_timing(not Cell.show_timing)),
             (("outline", "tags"), "Outline panel: each cell, the names it defines, their types after a run and the cells it uses. Enter goes to the cell (ctrl+o)", lambda arg="": self.action_toggle_outline()),
             (("vars", "variables"), "Variables panel: name, type, shape, value and the cell that makes it. Enter shows the value, g goes to the cell, d deletes it (ctrl+v)", lambda arg="": self.action_toggle_variables()),
-            (("agent",), "Agent panel: a coding agent beside the notebook that reads, changes and runs the cells. :agent shows or hides it. :agent claude | codex | opencode | gemini | pi starts that agent (the config adds more). :agent new starts a new conversation, :agent stop ends it. :agent model shows the agent's models to choose from (/model in the panel; :agent model NAME chooses one). :agent default NAME sets the agent that :agent starts. :agent tools keep|fold|hide and :agent thoughts keep|fold|hide set what stays in the conversation (fold: shown while the agent works, then one line). :agent link lets an agent in another terminal use the notebook (gpython mcp). :agent copy copies the agent's last answer, :agent copy code its last code block. :agent permission read|edit|full sets what agents may do (edit: change cells but run nothing; read: only look), :agent destructive off refuses the tools that lose something (delete a cell, restart the kernel)", self._ex_agent),
+            (("agent",), "Agent panel: a coding agent beside the notebook that reads, changes and runs the cells. :agent shows or hides it. :agent claude | codex | opencode | gemini | pi starts that agent (the config adds more). :agent new starts a new conversation, :agent stop ends it. :agent model shows the agent's models to choose from (/model in the panel; :agent model NAME chooses one). :agent default NAME sets the agent that :agent starts. :agent tools keep|fold|hide and :agent thoughts keep|fold|hide set what stays in the conversation (fold: shown while the agent works, then one line). :agent link lets an agent in another terminal use the notebook (gpython mcp). :agent copy copies the agent's last answer, :agent copy code its last code block. :agent permission read|edit|full sets what agents may do (edit: change cells but run nothing; read: only look), :agent destructive off refuses the tools that lose something (delete a cell, restart the kernel). :agent review on makes an agent's edits wait for your :accept or :reject (:proposals lists them). :agent marks clear removes the ✎ marks of the cells agents wrote", self._ex_agent),
             (("debug",), "Debugger: if this cell failed, show where it failed. If not, run it and pause on its first line (r d; breakpoint() in code)", self._ex_debug),
             (("stop",), "When the debugger is paused, :stop if EXPR runs until EXPR is true (b in the debugger)", self._ex_stop),
             (("lazy",), "Change the run mode (f3). Lazy: the cells that use this cell become out of date. Reactive: they run again", lambda arg="": self.action_toggle_lazy()),

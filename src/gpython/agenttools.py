@@ -241,6 +241,7 @@ class CellView(NamedTuple):
     defines: list[str]
     uses: list[tuple[str, str]]
     checkpoint: bool
+    note: str = ""
 
 
 def state_word(kind: str, status: str, ran: bool, stale: bool) -> str:
@@ -322,6 +323,8 @@ def _overview_entry(cell: CellView, sources: str, outputs: str) -> dict:
     entry["source"] = source
     if hidden:
         entry["more_lines"] = hidden
+    if cell.note:
+        entry["note"] = cell.note
     return {**entry, **_code_facts(cell, outputs)} if code else entry
 
 
@@ -348,6 +351,8 @@ def _overview_block(cell: CellView, sources: str, outputs: str) -> str:
     parts = [_head_line(cell, entry)] + [f"  {text}" for text in entry["source"].splitlines()]
     if "more_lines" in entry:
         parts.append(f"  … +{entry['more_lines']} lines")
+    if cell.note:
+        parts.append(f"  -- note from the user: {cell.note}")
     shown = entry.get("output", "").splitlines()
     if shown:
         parts += [f"  > {shown[0]}"] + [f"    {text}" for text in shown[1:]]

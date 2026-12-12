@@ -70,6 +70,9 @@ TOOLS: dict[str, str | dict[str, str]] = {
         "create": "run", "list": "read", "compare": "run", "diff": "read", "promote": "edit",
         "drop": "edit", "pull": "edit", "sync": "run", "restart": "run",
     },
+    "user_changes": "read",
+    "notes": {"list": "read", "done": "edit"},
+    "proposals": {"list": "read"},
 }
 
 DESTRUCTIVE = {

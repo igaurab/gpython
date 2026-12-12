@@ -40,7 +40,9 @@ value_counts), `memory` (variables by size, cells by run time) (26-agent-lifecyc
 `experiments` (list, show, note, clear: the log of what agents ran
 and changed, 23-experiment-log.md). Every call passes the permission mode first
 (24-permissions.md). `fork` (create, list, compare, diff, promote, drop, pull, sync,
-restart; 25-forks.md). Cells are named by header
+restart; 25-forks.md). `user_changes` (what the user changed by hand since the agent last
+read), `notes` (list, done: the user's `:note` on a cell), `proposals` (list: review mode)
+(27-human-agent.md). Cells are named by header
 number. Answers are text; plots come back as PNG blocks (4 per answer). Output is clipped to
 6000 characters per cell, start and end kept; the answer says how `cell_output` reads the rest.
 
@@ -64,6 +66,8 @@ number. Answers are text; plots come back as PNG blocks (4 per answer). Output i
 `:agent` show / hide · `:agent NAME` · `:agent new` · `:agent stop` · `:agent hide` ·
 `:agent default NAME` · `:agent tools|thoughts keep|fold|hide` ·
 `:agent permission read|edit|full` · `:agent destructive on|off` · `:experiments [cN | clear]` ·
+`:agent review on|off` · `:agent marks clear` · `:proposals` · `:accept [N | all]` ·
+`:reject [N | all]` · `:note [TEXT | clear]` (27-human-agent.md) ·
 `:agent link` (tools for an agent in another terminal: `claude mcp add gpython -- gpython mcp`).
 Keys in the panel: enter, ctrl+c, 1-9 for a permission, pgup/pgdn, escape, ctrl+w h.
 `space a` (normal and cell mode) opens the panel. `/model` or `:agent model [NAME]` chooses
@@ -94,7 +98,8 @@ The mouse drags the panel's left edge to resize it; the width is kept as `[agent
 
 ## Unresolved questions
 
-- Diff to accept per cell before an edit lands, or keep "apply at once + undo"?
+- Diff to accept per cell before an edit lands, or keep "apply at once + undo"? Both exist
+  now: `:agent review on` (27-human-agent.md); which is the default is open.
 - Own kernel for the agent as an option?
 - Merge the debugger tools and autoread from `agent-experiments`?
 - Should `:agent link` be on at start (a config key), so an outside agent always finds gpython?
