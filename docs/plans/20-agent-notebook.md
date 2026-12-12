@@ -1,7 +1,7 @@
 # 20 – A notebook for AI agents (roadmap, 2026-12-10)
 
 Goal: gpython as the notebook agents work in ("AI native"), not only one they can borrow.
-The user asked for all of it. One worktree, branch and PR per step; green CI, then squash-merge.
+The user asked for all of it; all twelve steps are merged (2026-12-12). 35 MCP tools.
 
 ## Steps
 
@@ -10,15 +10,18 @@ The user asked for all of it. One worktree, branch and PR per step; green CI, th
 | 1 | Headless: `gpython serve FILE`, `gpython mcp FILE` | 22 | merged, PR #32 |
 | 2 | Tools over what exists: graph, input_reply, undo, redo, changes, cell_output, debug | 21 | merged, PR #33 |
 | 3 | Checkpoints: `:checkpoint`, `:restore`, tool `checkpoint` | 19 | merged, PR #31 |
-| 4 | Lifecycle tools: open / close notebook, move cell, many edits, install package, environment | 26 | branch `agent-lifecycle` |
-| 5 | Long runs: background run, status, wait for output | 26 | branch `agent-lifecycle` |
-| 6 | Human + agent: proposed edits, user changes, mark on agent cells, notes for the agent | – | not started |
-| 7 | Permissions (read / edit / full) + audit | 24 | branch `experiment-log` |
-| 8 | Many agents: a kernel per fork | 25 | branch `forks` |
-| 9 | Data helpers: dataframe, memory | 26 | branch `agent-lifecycle` |
-| 10 | Compact export: `notebook_overview` | 26 | branch `agent-lifecycle` |
-| 11 | Forks: `:fork NAME`, own kernel from a checkpoint, compare, promote | 25 | branch `forks` |
-| 12 | Experiment log: every agent action kept, `:experiments` timeline | 23 | branch `experiment-log` |
+| 4 | Lifecycle tools: open / close notebook, move cell, many edits, install package, environment | 26 | merged, PR #35 |
+| 5 | Long runs: background run, status, wait for output | 26 | merged, PR #35 |
+| 6 | Human + agent: agent marks, notes, user_changes, proposals (review mode) | 27 | merged, PR #39 |
+| 7 | Permissions (read / edit / full, destructive switch) + audit in the experiment log | 24 | merged, PR #34 |
+| 8 | Many agents: a kernel per fork, `notebook` on every tool | 25 | merged, PR #36 |
+| 9 | Data helpers: dataframe, memory | 26 | merged, PR #35 |
+| 10 | Compact export: `notebook_overview` | 26 | merged, PR #35 |
+| 11 | Forks: `:fork NAME`, own kernel from a checkpoint, compare, promote | 25 | merged, PR #36 |
+| 12 | Experiment log: every agent action kept, `:experiments` timeline | 23 | merged, PR #34 |
+
+Fixes found on the way: the cell selected after a run stays on screen (#37, #38, #41); the
+debugger knows cells that ran at the same time (#40).
 
 ## Decided (user, 2026-12-10)
 
@@ -35,6 +38,10 @@ The user asked for all of it. One worktree, branch and PR per step; green CI, th
 
 ## Unresolved
 
-- Step 6: proposed edits for every agent, or a mode (`:agent review on`)?
+- Review mode: on by default when a window is open? An inline diff under the cell?
 - Is the shared kernel between user and agent the point, or should an agent get its own by default?
-- Release: one version for all of it, or one per step?
+- Experiment log: also the user's own runs (`log = "all"`)?
+- Headless: save on exit or autosave for `gpython mcp FILE`? An idle timeout for `serve`?
+- Checkpoints and logs are never pruned by size across notebooks; forks hold N copies of the data.
+- Release: one version for all of it, or several?
+- Each plan (19, 21–27) ends with its own open questions.
