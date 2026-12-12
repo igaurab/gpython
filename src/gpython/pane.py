@@ -1557,6 +1557,19 @@ class NotebookPane(Vertical):
         else:
             self._last_run_cid = state.cid
             self.run_worker(self.run_cells([state.cid]), group="run")
+            self.call_after_refresh(self._follow_focus_after_run, state)
+
+    def _follow_focus_after_run(self, ran: CellState, passes: int = 8) -> None:
+        """Keep the cell the focus moves to after a run on screen (shift+enter goes to the next
+        cell, or to a new one). That cell is scrolled into view when it is selected, but its own
+        mount and the output of the cell that ran can still change the layout after that, so it
+        is looked at again on the next few paints: until the focus has moved, then twice more."""
+        current = self.current_cell()
+        if current is not None and current.state is not ran and current.pane is self and current.is_attached:
+            current.scroll_visible(animate=False, immediate=True)
+            passes = min(passes, 3)
+        if passes > 1:
+            self.call_after_refresh(self._follow_focus_after_run, ran, passes - 1)
 
     async def run_last(self) -> None:
         """r r: run again the cell run last, wherever the cursor is; the current cell if none ran yet."""

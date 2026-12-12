@@ -444,6 +444,7 @@ def test_output_painted_after_the_focus_moved_on_keeps_the_new_cell_on_screen(tm
         await pilot.pause()
         last.state.add_output("stream", {"name": "stdout", "text": "one\ntwo\nthree\nfour\n"})
         pane._keep_focus_visible(last.state)
+        pane.call_after_refresh(pane._follow_focus_after_run, last.state)
         new = await pane._insert(last)
         pane.select_state(new.state, "insert")
         for _ in range(10):
