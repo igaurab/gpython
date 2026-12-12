@@ -207,6 +207,23 @@ def test_postmortem_answers_with_the_frames_and_their_locals_and_frees_the_kerne
     ui(tmp_path, test, cells=DEBUG_CELLS)
 
 
+def test_postmortem_knows_the_cells_that_ran_at_the_same_time(tmp_path):
+    cells = [
+        CellSpec("nums = [1, 3, 5]\n\ndef pick(items, at):\n    return items[at]"),
+        CellSpec("best = pick(nums, 7)"),
+        CellSpec("other = [n for n in range(3)]"),
+    ]
+
+    async def test(app, pilot, tools):
+        app.concurrent = True
+        assert "Failed: c2" in text_of(await tools.call("cells_run", {"cells": "all"}))
+        text = text_of(await asyncio.wait_for(tools.call("debug", {"action": "postmortem", "cell": 2}), 60))
+        assert "c1 line 4 in pick\n  > return items[at]" in text and "  at: int = 7" in text
+        assert text.index("c1 line 4") < text.index("c2 line 1")
+
+    ui(tmp_path, test, cells=cells)
+
+
 def test_the_debugger_starts_steps_runs_until_and_stops(tmp_path):
     async def test(app, pilot, tools):
         idle = await tools.call("debug", {"action": "next"})
