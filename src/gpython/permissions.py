@@ -66,11 +66,16 @@ TOOLS: dict[str, str | dict[str, str]] = {
         "value_counts": "read", "filter": "run",
     },
     "memory": "read",
+    "fork": {
+        "create": "run", "list": "read", "compare": "run", "diff": "read", "promote": "edit",
+        "drop": "edit", "pull": "edit", "sync": "run", "restart": "run",
+    },
 }
 
 DESTRUCTIVE = {
     ("cell_delete", ""), ("kernel", "restart"), ("checkpoint", "delete"), ("experiments", "clear"),
     ("notebook_close", ""), ("environment", "switch"),
+    ("fork", "promote"), ("fork", "drop"), ("fork", "restart"),
 }
 
 WHAT = {"edit": "change the notebook", "run": "run code or touch the kernel"}

@@ -39,7 +39,8 @@ stop) (21-agent-tools.md), `notebook_overview` (all cells in one short answer, t
 value_counts), `memory` (variables by size, cells by run time) (26-agent-lifecycle-data.md).
 `experiments` (list, show, note, clear: the log of what agents ran
 and changed, 23-experiment-log.md). Every call passes the permission mode first
-(24-permissions.md). Cells are named by header
+(24-permissions.md). `fork` (create, list, compare, diff, promote, drop, pull, sync,
+restart; 25-forks.md). Cells are named by header
 number. Answers are text; plots come back as PNG blocks (4 per answer). Output is clipped to
 6000 characters per cell, start and end kept; the answer says how `cell_output` reads the rest.
 

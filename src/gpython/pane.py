@@ -79,6 +79,8 @@ class Buffer:
         self._booted = asyncio.Event()
         self._run_lock = asyncio.Lock()
         self.checkpoints_attached = False
+        self.fork = None
+        self.fork_title = ""
         self._last_run_cid: str | None = None
         self.tried: set[str] = set()
         self.states: list[CellState] = []
@@ -203,7 +205,7 @@ class NotebookPane(Vertical):
 
     @property
     def title(self) -> str:
-        return (str(self.path) if self.path else "untitled") + (" •" if self.dirty else "")
+        return (str(self.path) if self.path else "untitled") + (" •" if self.dirty else "") + self.buffer.fork_title
 
     @property
     def is_blank(self) -> bool:
@@ -267,9 +269,22 @@ class NotebookPane(Vertical):
             await self._restore_outputs()
         await self._update_window()
         if self.path is not None:
-            from . import checkpoints
+            from . import checkpoints, forks
 
             checkpoints.attach_stored(self.buffer)
+            forks.attach(self)
+
+    def fork_refuses(self, what: str, cells=(), at: int | None = None) -> bool:
+        """In a fork the cells shared with the original are locked (forks.py). True, with a note that
+        says where to make the change, when it would touch one of `cells` or add a cell at position `at`."""
+        if self.buffer.fork is None:
+            return False
+        from . import forks
+
+        return forks.say_locked(self, [state_of(cell) for cell in cells], what, at)
+
+    def _place_beside(self, anchor: Cell | CellState | None, above: bool) -> int:
+        return len(self.states) if anchor is None else self.states.index(state_of(anchor)) + (0 if above else 1)
 
     async def _restore_outputs(self) -> None:
         """A .py notebook's stored outputs are read after the first frame (sidecar.py), then shown."""
@@ -1371,6 +1386,10 @@ class NotebookPane(Vertical):
         self.mark_dirty(False)
         self.outputs_changed()
         self.notify(f"Saved {self.path}")
+        if self.buffer.fork_title:
+            from . import forks
+
+            forks.saved(self)
 
     def _light_spec(self, cell: Cell) -> notebook.CellSpec:
         """The CellSpec of `cell` without its outputs: enough to write the script text."""
@@ -1542,7 +1561,7 @@ class NotebookPane(Vertical):
                 self.select_state(states[index + 1], "cell" if self.app.cell_mode else "normal", row=0)
                 return
             advance = "insert"
-        if advance == "insert":
+        if advance == "insert" and not self.fork_refuses("add a cell", at=self._place_beside(cell, False)):
             new = await self._insert(cell)
             self.select_state(new.state, "insert")
 
@@ -1634,6 +1653,8 @@ class NotebookPane(Vertical):
             self.run_worker(self.run_cells([s.cid for s in subset], downstream=False), group="run")
 
     async def add_cell(self, above: bool = False) -> None:
+        if self.fork_refuses("add a cell", at=self._place_beside(self.current_cell(), above)):
+            return
         cell = await self._insert(self.current_cell(), above)
         self.select(cell, "insert")
 
@@ -1644,6 +1665,8 @@ class NotebookPane(Vertical):
         cell, row = self._cursor_position()
         if cell is None or row is None or cell._editor is None:
             self.notify("To split a cell, put the cursor in its editor, on the last line that stays", severity="warning")
+            return
+        if self.fork_refuses("split", [cell]):
             return
         editor = cell._editor
         lines = editor.text.split("\n")
@@ -1669,6 +1692,8 @@ class NotebookPane(Vertical):
             return
         states = self.states
         index = states.index(cell.state)
+        if self.fork_refuses("delete", states[index : index + max(1, count)]):
+            return
         await self._remove_cells(states[index : index + max(1, count)])
 
     async def _remove_cells(self, victims: list[Cell | CellState], record: bool = True) -> list[CellSnapshot]:
@@ -1857,6 +1882,8 @@ class NotebookPane(Vertical):
         if clip is None:
             self.notify("No cell is copied. Use yy or x in cell mode to copy one")
             return
+        if self.fork_refuses("add a cell", at=self._place_beside(self.current_cell(), above)):
+            return
         clip = dataclasses.replace(clip, spec=None)
         cell = await self._insert(self.current_cell(), above, snapshot=clip)
         self.select_state(cell.state, "auto")
@@ -1868,7 +1895,7 @@ class NotebookPane(Vertical):
             return
         start = states.index(cell.state)
         target = start + step
-        if not 0 <= target < len(states):
+        if not 0 <= target < len(states) or self.fork_refuses("move", [cell], at=target):
             return
         self._move_to(cell, target)
         self._push_undo(("move", cell.cid, start, target))
@@ -1898,6 +1925,8 @@ class NotebookPane(Vertical):
         """
         state = state_of(cell)
         if kind == state.kind or kind not in ("code", "markdown"):
+            return
+        if record and self.fork_refuses("change", [state]):
             return
         if record and kind == "markdown" and not self._confirmed_to_markdown(state):
             return
@@ -2178,8 +2207,9 @@ class NotebookPane(Vertical):
                 cell.start_editing()
                 self.select(cell, "normal")
             case "a" | "b" | "o" | "O" | "shift+o":
-                new = await self._insert(cell, above=key in ("a", "O", "shift+o"))
-                self.select(new, "insert")
+                if not self.fork_refuses("add a cell", at=self._place_beside(cell, key in ("a", "O", "shift+o"))):
+                    new = await self._insert(cell, above=key in ("a", "O", "shift+o"))
+                    self.select(new, "insert")
             case "u" | "z":
                 await self.undo()
             case "ctrl+r":
@@ -2235,6 +2265,8 @@ class NotebookPane(Vertical):
     def _edited(self) -> None:
         if not self.dirty:
             self.mark_dirty()
+        if self.buffer.fork is not None:
+            self.buffer.fork.edited(self)
         if self.outline_visible:
             if self._outline_timer is not None:
                 self._outline_timer.stop()

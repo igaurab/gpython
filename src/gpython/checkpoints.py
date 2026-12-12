@@ -254,8 +254,9 @@ def _not_while_running(pane) -> None:
         raise CheckpointError("Cells are running. Try again when the run is over")
 
 
-async def save(pane, state) -> str:
-    """Make the checkpoint of `state`: the variables of the cells up to it, and what they show."""
+async def write(pane, state, folder: Path) -> Checkpoint:
+    """Write the checkpoint of `state` to `folder` and return its record; the cell's own checkpoint
+    is not touched. `save` keeps the record at the cell; a fork (forks.py) keeps it as the state it starts from."""
     from .pane import needs_run
 
     if pane.path is None:
@@ -271,7 +272,6 @@ async def save(pane, state) -> str:
         raise CheckpointError(f"No code has run up to {state.label}, so there is nothing to keep")
     graph = pane.refresh_info()
     names = sorted(set().union(*(graph.defs.get(s.cid, ()) for s in above)))
-    folder = folder_of(pane.path)
     record = Checkpoint(secrets.token_hex(6), time.time(), 0, [], {}, [_cell_record(s, graph) for s in states[: index + 1]], folder=str(folder))
     async with pane._run_lock:
         answer = await _ask(pane.kernel, f"_gp_checkpoint_save({str(record.data_file)!r}, {names!r}, {engine_folder()!r})")
@@ -285,6 +285,17 @@ async def save(pane, state) -> str:
     except OSError as error:
         record.remove()
         raise CheckpointError(f"The checkpoint was not made: {error}") from error
+    return record
+
+
+async def save(pane, state) -> str:
+    """Make the checkpoint of `state`: the variables of the cells up to it, and what they show."""
+    record = await write(pane, state, folder_of(pane.path) if pane.path is not None else Path())
+    states = pane.states
+    index = states.index(state)
+    above = [s for s in states[: index + 1] if s.kind == "code" and s.source.strip()]
+    graph = pane.graph()
+    names = record.saved + sorted(record.skipped)
     if state.checkpoint is not None:
         state.checkpoint.remove()
     state.set_checkpoint(record)

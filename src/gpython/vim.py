@@ -869,6 +869,8 @@ class VimTextArea(TextArea):
         self.refresh_lines(first, last - first + 1)
 
     def edit(self, edit: Edit) -> EditResult:
+        if self.undo_log is not None and self.undo_log.edit_refused():
+            return EditResult(self.cursor_location, "")
         self._edited = True
         rows_before = self.document.line_count
         gutter_before = self.gutter_width
