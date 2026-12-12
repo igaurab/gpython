@@ -368,10 +368,22 @@ async def _show(app, path: Path, focus: bool):
         attach(pane, quiet=True)
     finally:
         _quiet.discard(resolved)
-    if not focus and previous is not None and previous is not pane and previous.is_attached:
-        app.workspace.set_active(previous)
-        previous.focus_pane()
+    if not focus:
+        await pane.loaded.wait()
+        _stay_in(app, previous, pane)
     return pane
+
+
+def _stay_in(app, window, other) -> None:
+    """Make `window` the active one again after `other` was opened or worked on for an agent.
+    A pane takes the focus when it has loaded, which can be after it was opened."""
+    if window is None or window is other or not window.is_attached:
+        return
+    if app.workspace.active is not window:
+        app.workspace.set_active(window)
+    focused = app.focused
+    if focused is None or focused is other or other in focused.ancestors:
+        window.focus_pane()
 
 
 async def restart(pane) -> str:
@@ -456,6 +468,9 @@ async def create(app, pane, name: str, cell: str = "", focus: bool = True):
         restored = await restart(fork_pane)
     except ForkError as error:
         return fork, fork_pane, f"{message}. {error}"
+    finally:
+        if not focus:
+            _stay_in(app, pane, fork_pane)
     ran_again = restored.partition(". Ran ")[2].partition(". ")[0]
     again = f" (ran {ran_again}: a value that cannot be pickled does not cross into a fork)" if ran_again else ""
     return fork, fork_pane, f"{message}, in the state of {fork.point_label}{again}. The cells below {fork.point_label} are its own and have not run there"
