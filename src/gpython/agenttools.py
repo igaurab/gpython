@@ -220,3 +220,183 @@ def stop_text(payload: dict, labels: dict[str, str], sources: dict[str, str]) ->
     if reply.get("kind") == "error":
         lines.append(f"debugger: {reply.get('text', '')}")
     return "\n".join(lines)
+
+
+OVERVIEW_LIMIT = 60000
+HEAD_LINES = 3
+SUMMARY_WIDTH = 160
+FULL_OUTPUT_LIMIT = 4000
+
+
+class CellView(NamedTuple):
+    """One cell as notebook_overview shows it; `uses` pairs a name with the label of the cell that defines it ("" for none)."""
+
+    number: int
+    kind: str
+    state: str
+    seconds: float | None
+    source: str
+    output: str
+    pictures: int
+    defines: list[str]
+    uses: list[tuple[str, str]]
+    checkpoint: bool
+
+
+def state_word(kind: str, status: str, ran: bool, stale: bool) -> str:
+    """A cell's run state in the words of cells_read: ok, error, out of date, not run, running, queued."""
+    if kind != "code":
+        return "markdown"
+    if status in ("idle", "ok", "stale") and stale and ran:
+        return "out of date"
+    if status == "idle" and not ran:
+        return "not run"
+    return status
+
+
+def _clip_line(line: str, width: int = SUMMARY_WIDTH) -> str:
+    return line if len(line) <= width else f"{line[:width]}…"
+
+
+def output_summary(output: str, pictures: int, failed: bool) -> str:
+    """One line for a cell's output: its first line (the last one for an error, where the
+    exception is), how many more lines there are, and its pictures."""
+    lines = [line for line in output.splitlines() if line.strip()]
+    parts = []
+    if lines:
+        more = f" (+{len(lines) - 1} lines)" if len(lines) > 1 else ""
+        parts.append(_clip_line(lines[-1] if failed else lines[0]) + more)
+    if pictures:
+        parts.append(_picture_word(pictures))
+    return ", ".join(parts)
+
+
+def _shown_source(source: str, sources: str) -> tuple[str, int]:
+    """The source as asked for ("full", or "head": the first lines) and how many lines were left out."""
+    lines = source.splitlines()
+    if sources != "head" or len(lines) <= HEAD_LINES:
+        return source, 0
+    return "\n".join(lines[:HEAD_LINES]), len(lines) - HEAD_LINES
+
+
+def _full_output(output: str) -> str:
+    text = output.rstrip()
+    if len(text) <= FULL_OUTPUT_LIMIT:
+        return text
+    head = FULL_OUTPUT_LIMIT // 3
+    return f"{text[:head]}\n… {len(text) - FULL_OUTPUT_LIMIT} characters left out (cell_output reads them) …\n{text[-(FULL_OUTPUT_LIMIT - head):]}"
+
+
+def _output_facts(cell: CellView, outputs: str) -> dict:
+    """What a code cell showed, as asked for: nothing, one line, or the text and the number of pictures."""
+    if outputs == "short":
+        summary = output_summary(cell.output, cell.pictures, cell.state == "error")
+        return {"output": summary} if summary else {}
+    if outputs != "full":
+        return {}
+    facts: dict = {"output": _full_output(cell.output)} if cell.output.strip() else {}
+    return {**facts, "pictures": cell.pictures} if cell.pictures else facts
+
+
+def _code_facts(cell: CellView, outputs: str) -> dict:
+    """The output, the names and the checkpoint mark of a code cell; a key with nothing to say is left out."""
+    facts = _output_facts(cell, outputs)
+    if cell.defines:
+        facts["defines"] = cell.defines
+    if cell.uses:
+        facts["uses"] = dict(cell.uses)
+    if cell.checkpoint:
+        facts["checkpoint"] = True
+    return facts
+
+
+def _overview_entry(cell: CellView, sources: str, outputs: str) -> dict:
+    """One cell as a JSON object."""
+    source, hidden = _shown_source(cell.source, sources)
+    code = cell.kind == "code"
+    entry: dict = {"cell": cell.number, "kind": cell.kind}
+    if code:
+        entry["state"] = cell.state
+    if code and cell.seconds is not None and cell.state in ("ok", "error"):
+        entry["seconds"] = round(cell.seconds, 3)
+    entry["source"] = source
+    if hidden:
+        entry["more_lines"] = hidden
+    return {**entry, **_code_facts(cell, outputs)} if code else entry
+
+
+def _picture_word(count: int) -> str:
+    return "picture" if count == 1 else f"{count} pictures"
+
+
+def _head_line(cell: CellView, entry: dict) -> str:
+    """c3 code ok 0.01s checkpoint | defines a | uses b (c1)"""
+    words = [f"c{cell.number}", cell.kind]
+    if cell.kind == "code":
+        words += [cell.state, *([f"{cell.seconds:.2f}s"] if "seconds" in entry else []), *(["checkpoint"] if cell.checkpoint else [])]
+    line = " ".join(words)
+    if cell.defines:
+        line += " | defines " + ", ".join(cell.defines)
+    if cell.uses:
+        line += " | uses " + ", ".join(f"{name} ({owner})" if owner else f"{name} (no cell defines it)" for name, owner in cell.uses)
+    return line
+
+
+def _overview_block(cell: CellView, sources: str, outputs: str) -> str:
+    """One cell as text: a head line, the source indented by two, the output after `>`."""
+    entry = _overview_entry(cell, sources, outputs)
+    parts = [_head_line(cell, entry)] + [f"  {text}" for text in entry["source"].splitlines()]
+    if "more_lines" in entry:
+        parts.append(f"  … +{entry['more_lines']} lines")
+    shown = entry.get("output", "").splitlines()
+    if shown:
+        parts += [f"  > {shown[0]}"] + [f"    {text}" for text in shown[1:]]
+    if "pictures" in entry:
+        parts.append(f"  > {_picture_word(cell.pictures)}")
+    return "\n".join(parts)
+
+
+def _spans(numbers: list[int]) -> str:
+    """Cell numbers as cells_read takes them: [4, 5, 6, 9] is "4-6,9"."""
+    spans: list[list[int]] = []
+    for number in numbers:
+        if spans and number == spans[-1][1] + 1:
+            spans[-1][1] = number
+        else:
+            spans.append([number, number])
+    return ",".join(str(low) if low == high else f"{low}-{high}" for low, high in spans)
+
+
+def _counts(cells: list[CellView]) -> str:
+    states: dict[str, int] = {}
+    for cell in cells:
+        states[cell.state] = states.get(cell.state, 0) + 1
+    return ", ".join(f"{count} {word}" for word, count in states.items())
+
+
+def overview(name: str, total: int, cells: list[CellView], sources: str = "full", outputs: str = "short", form: str = "text", limit: int = OVERVIEW_LIMIT) -> str:
+    """The notebook in one answer, built to cost few tokens: per cell its number, kind, state,
+    run time, source, a one-line output, what it defines and uses, a checkpoint mark. Cells
+    that do not fit in `limit` characters are named with how to ask for them."""
+    import json
+
+    as_json = form == "json"
+    shown: list = []
+    size = 0
+    left: list[int] = []
+    for cell in cells:
+        piece = _overview_entry(cell, sources, outputs) if as_json else _overview_block(cell, sources, outputs)
+        cost = len(json.dumps(piece, ensure_ascii=False)) if as_json else len(piece) + 1
+        if left or (shown and size + cost > limit):
+            left.append(cell.number)
+            continue
+        shown.append(piece)
+        size += cost
+    more = f'not shown, the answer was full: cells {_spans(left)}. Ask again with `cells` "{_spans(left)}", or with `sources` "head"' if left else ""
+    if as_json:
+        answer: dict = {"notebook": name, "cells_in_notebook": total, "cells": shown}
+        if more:
+            answer["more"] = more
+        return json.dumps(answer, ensure_ascii=False, separators=(",", ":"))
+    head = f"{name}: {total} cells" + (f" ({_counts(cells)})" if cells else "")
+    return "\n".join([head, *shown, *([more] if more else [])])
