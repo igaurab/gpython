@@ -47,7 +47,8 @@ INSTRUCTIONS = (
     "Run long cells with cells_run and background true, then follow them with run_wait. "
     "Look at a DataFrame with the dataframe tool, not by printing it. "
     "To try several approaches from the same state, fork with action create makes a notebook with its own kernel for each: pass its file name as `notebook`. "
-    "When you finish a piece of work, leave a short summary with experiments, action note: the user reads the log of what you ran."
+    "When you finish a piece of work, leave a short summary with experiments, action note: the user reads the log of what you ran. "
+    "The user works in the same notebook: read the notes the user left on cells (the notes tool, `-- note from the user` in cells_read) and treat them as requests."
 )
 
 
@@ -326,6 +327,33 @@ SPECS = [
         },
         ("action",),
     ),
+    _tool(
+        "user_changes",
+        "What the user changed by hand since you last read the cells (cells_read, notebook_overview, or any answer that "
+        "showed their source): cells added, removed and moved, and a diff of each edited cell. Your own edits do not "
+        "show; another agent's do. The answer counts as a read; `reset` only sets the mark to now.",
+        {"reset": {"type": "boolean", "description": "Set the mark to now and show nothing."}},
+    ),
+    _tool(
+        "notes",
+        "Notes the user left on cells for you (`:note TEXT` in gpython): each is a request about its cell. `list` "
+        "shows them. `done` with `cell` removes the note of that cell when you did what it asks; `reply` is one line "
+        "the user sees.",
+        {
+            "action": {"type": "string", "enum": ["list", "done"]},
+            "cell": {"type": "integer", "description": "For done: the cell number as in its header."},
+            "reply": {"type": "string", "description": "For done: one line for the user about what you did."},
+        },
+        ("action",),
+    ),
+    _tool(
+        "proposals",
+        "Review mode (the user turns it on with `:agent review on`): your cell_edit, cells_edit, cell_insert and "
+        "cell_delete do not change the notebook, each becomes a proposal the user accepts or rejects. `list` shows "
+        "the proposals that wait and how your recent ones ended. A cell with a proposal waiting runs its current text.",
+        {"action": {"type": "string", "enum": ["list"]}},
+        ("action",),
+    ),
 ]
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -394,7 +422,9 @@ class NotebookTools:
             return {"content": [text_block(f"Unknown tool: {name}")], "isError": True}
         try:
             self._mark_new_notebooks()
-            content = await handler(dict(arguments or {}))
+            from . import userchanges
+
+            content = await userchanges.tool_call(self, name, handler, dict(arguments or {}))
         except ToolError as error:
             return {"content": [text_block(str(error))], "isError": True}
         except Exception as error:
@@ -472,6 +502,8 @@ class NotebookTools:
         if waits:
             head = head.replace("] running", "] waiting for input", 1)
         parts = [head, state.source]
+        if state.marks is not None and state.marks.note:
+            parts.append(f"-- note from the user: {state.marks.note}")
         output = plain(state.output_text).rstrip() if outputs and state.kind == "code" else ""
         if output:
             parts += ["-- output", clipped(output)]
@@ -487,6 +519,7 @@ class NotebookTools:
 
     def _answer(self, pane, states: list, outputs: bool = True, lead: str = "") -> list[dict]:
         asking = self._asking(pane)
+        self._read_by_agent(pane, states)
         text = "\n\n".join(self._report(state, outputs, asking) for state in states)
         blocks = [text_block(f"{lead}\n\n{text}".strip() if lead else text)]
         if outputs:
@@ -530,9 +563,14 @@ class NotebookTools:
             if found != 1:
                 raise ToolError(f"`old` must occur one time in {state.label}; it occurs {found} times. Read the cell again or give `source`")
             source = state.source.replace(old, new)
+        else:
+            old = new = None
+            self._unread_refused(pane, state)
         if source == state.source:
             return f"{state.label} already has this text"
         self._unlocked(pane, [state], "change")
+        if (review := self._review()) is not None:
+            return review.propose_edits(pane, [(state, str(source), old, new)])
         await self._set_source(pane, state, str(source))
         return f"{state.label} changed ({len(str(source).splitlines())} lines). It has not run yet"
 
@@ -567,6 +605,8 @@ class NotebookTools:
         if kind not in ("code", "markdown"):
             raise ToolError("`kind` must be code or markdown")
         self._unlocked(pane, [], "add a cell", after)
+        if (review := self._review()) is not None:
+            return review.propose_insert(pane, after, str(arguments.get("source") or ""), kind, bool(arguments.get("run")))
         snapshot = CellSnapshot(after, str(arguments.get("source") or ""), kind, False, [])
         anchor = states[after - 1] if after else (states[0] if states else None)
         with self._focus_kept():
@@ -581,6 +621,8 @@ class NotebookTools:
         state = self._state(pane, arguments)
         label = state.label
         self._unlocked(pane, [state], "delete")
+        if (review := self._review()) is not None:
+            return review.propose_delete(pane, state)
         with self._focus_kept():
             await pane._remove_cells([state])
         return f"Removed {label}. The notebook has {len(pane.states)} cells now; the cells after it moved up one number"
@@ -842,6 +884,24 @@ class NotebookTools:
             if reason is not None:
                 raise ToolError(reason.replace(", then :fork sync here", ", then use fork with action sync"))
 
+    def _review(self):
+        """review.py while the user wants to accept each edit first (`:agent review on`), else None."""
+        from . import review
+
+        return review if review.is_on() else None
+
+    def _read_by_agent(self, pane, states: list) -> None:
+        """The answer shows these cells' sources to the calling agent (userchanges.py)."""
+        from . import userchanges
+
+        userchanges.read(pane, states)
+
+    def _unread_refused(self, pane, state) -> None:
+        """Refuse a whole new text for a cell the user changed since the calling agent last read it."""
+        from . import userchanges
+
+        userchanges.refuse_unread(pane, state)
+
     def _stop_text(self, pane, view) -> str:
         from .agenttools import stop_text
 
@@ -1012,7 +1072,9 @@ class NotebookTools:
                 index + 1, state.kind, word, state.duration if code else None, state.source,
                 plain(state.output_text) if code and outputs != "none" else "", len(state.images) if code and outputs != "none" else 0,
                 sorted(graph.defs.get(state.cid, ())), uses, state.checkpoint is not None,
+                state.marks.note if state.marks is not None else "",
             ))
+        self._read_by_agent(pane, [pane.states[view.number - 1] for view in views])
         return overview(pane.name, len(pane.states), views, sources, outputs, form)
 
     async def tool_notebook_open(self, arguments: dict) -> str:
@@ -1078,6 +1140,30 @@ class NotebookTools:
             return await datatools.memory(pane)
         except datatools.DataError as error:
             raise ToolError(str(error)) from error
+
+    async def tool_user_changes(self, arguments: dict) -> str:
+        from . import userchanges
+
+        return userchanges.changes(self._pane(arguments), arguments)
+
+    async def tool_notes(self, arguments: dict) -> str:
+        from . import cellmarks, explog
+
+        pane = self._pane(arguments)
+        action = arguments.get("action") or "list"
+        if action == "list":
+            return cellmarks.notes_text(pane.states)
+        if action != "done":
+            raise ToolError("`action` must be list or done")
+        state = self._state(pane, arguments)
+        if not cellmarks.note_of(state):
+            raise ToolError(f"{state.label} has no note. notes with action list shows the cells that have one")
+        return cellmarks.note_done(pane, state, explog.who_calls.get(), str(arguments.get("reply") or "").strip())
+
+    async def tool_proposals(self, arguments: dict) -> str:
+        from . import review
+
+        return review.tool(self._pane(arguments), arguments)
 
 
 def _whole(value) -> bool:

@@ -274,10 +274,11 @@ class NotebookPane(Vertical):
             await self._restore_outputs()
         await self._update_window()
         if self.path is not None:
-            from . import checkpoints, forks
+            from . import cellmarks, checkpoints, forks
 
             checkpoints.attach_stored(self.buffer)
             forks.attach(self)
+            cellmarks.attach_stored(self.buffer)
 
     def fork_refuses(self, what: str, cells=(), at: int | None = None) -> bool:
         """In a fork the cells shared with the original are locked (forks.py). True, with a note that
@@ -1391,6 +1392,9 @@ class NotebookPane(Vertical):
         self.mark_dirty(False)
         self.outputs_changed()
         self.notify(f"Saved {self.path}")
+        from . import cellmarks
+
+        cellmarks.save(self.buffer)
         if self.buffer.fork_title:
             from . import forks
 

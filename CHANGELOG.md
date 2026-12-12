@@ -9,6 +9,25 @@ this file as its notes.
 ## [Unreleased]
 
 ### Added
+- You and an agent on the same notebook. A cell that an agent wrote or changed says so in its
+  header with the agent's name (`✎ claude-code`); the mark goes when you edit the cell
+  yourself, and `:agent marks clear` removes them all. `:note make this faster` leaves a note
+  on the cell for the agent (`✉ note` in the header; `:note` shows it, `:note clear` removes
+  it): the agent sees it when it reads the cell, and its `notes` tool lists the notes and
+  marks one done with a reply. Marks and notes are kept in `~/.gpython`, not in the notebook
+  file, and come back when the notebook opens again. The agent has a `user_changes` tool: what
+  you changed by hand since it last read the cells. When you changed cells it has not read
+  again, its next edit or run starts with `The user changed c2, c5 since you last read them`,
+  and a `cell_edit` that would replace the whole text of such a cell is refused until the
+  agent reads it. `:agent review on` (off by default; `[agent] review = true` in the config)
+  makes an agent's edits wait for you: `cell_edit`, `cells_edit`, `cell_insert` and
+  `cell_delete` change nothing and become proposals (`± proposal claude-code` in the cell's
+  header). `:proposals` lists them with the diff of each: `a` accepts, `x` rejects, `A` and
+  `X` all of them; `:accept` and `:reject` do it for the current cell (`:accept 3`,
+  `:accept all`). An accepted change is one undo step; both decisions are in the experiment
+  log, and the agent is told in its next tool answer and by its `proposals` tool. A proposal
+  whose cell you changed since is marked stale. Proposals are not kept when gpython closes,
+  and `gpython serve` and `gpython mcp FILE` never use review mode.
 - Forks: try different code from the same state, side by side. `:fork quicksort` on a cell
   makes a fork there: a notebook file next to the original (`sort.ipynb` →
   `sort.fork-quicksort.ipynb`) in a new tab, with its own kernel in the state of that cell, so

@@ -75,8 +75,9 @@ async def _open(app, child: bool) -> None:
 def main(arguments: list[str]) -> int:
     from . import parse_args
 
-    from . import permissions
+    from . import permissions, review
 
+    review.no_window = True
     child = "--child" in arguments
     try:
         arguments, limits = permissions.flags(arguments)

@@ -577,7 +577,7 @@ def gist(entry: dict, cid: str | None = None, label: str | None = None) -> str:
         chosen = next((cell for cell in ran if cell.get("status") == "error"), ran[0] if ran else None)
     if chosen is not None:
         return _first_line(str(chosen.get("output") or ""), last=chosen.get("status") == "error")
-    if entry.get("tool") in ("cell_edit", "cell_insert", "cell_delete", "undo", "redo") and entry.get("status") == "ok":
+    if entry.get("tool") in ("cell_edit", "cell_insert", "cell_delete", "undo", "redo") and entry.get("status") == "ok" and entry.get("cells"):
         return ""
     return _first_line(str(entry.get("answer") or ""), last=entry.get("status") == "error")
 
