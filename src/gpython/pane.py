@@ -43,6 +43,10 @@ DEBUGGABLE_ERRORS = {
 }
 
 
+RUN_SETTLE_SECONDS = 2.0
+SETTLE_DELAYS = (0.02, 0.06, 0.15, 0.4, 1.0)
+
+
 def needs_run(cell: CellState | Cell) -> bool:
     """A non-empty code cell that never ran, was edited since it ran, or whose inputs changed (marimo's "stale")."""
     return bool(cell.source.strip()) and (cell.inputs_stale or cell.ran_source != cell.source)
@@ -139,6 +143,7 @@ class NotebookPane(Vertical):
         self._close_after_run = False
         self.loaded = asyncio.Event()
         self._focus_scroll_pending = False
+        self._ran_at = 0.0
         self._pacer: PaintPacer | None = None
         self._window = (0, 0)
         self._window_dirty = False
@@ -1471,6 +1476,20 @@ class NotebookPane(Vertical):
                 editor.move_cursor((editor.document.line_count - 1 if row < 0 else row, column))
         self._scroll_to_cell(cell)
         self.call_after_refresh(cell.scroll_visible, animate=False, immediate=True)
+        if time.monotonic() - self._ran_at < RUN_SETTLE_SECONDS:
+            self._settle_selected(cell, len(SETTLE_DELAYS))
+
+    def _settle_selected(self, cell: Cell, left: int) -> None:
+        """A cell selected just after a run (shift+enter goes to the next cell, or to a new one)
+        is scrolled into view at once, but the focus reaches it a moment later, and its own
+        mount and the output of the cell that ran can change the layout after that. It is put
+        on screen again a few times, a little later each time, while it is the selected cell."""
+        if not cell.is_attached:
+            return
+        if self.current_cell() is cell:
+            cell.scroll_visible(animate=False, immediate=True)
+        if left:
+            self.set_timer(SETTLE_DELAYS[-left], lambda: self._settle_selected(cell, left - 1))
 
     def _scroll_to_cell(self, cell: Cell) -> None:
         """Scroll `cell` into view now (Textual's own focus scroll is animated).
@@ -1576,19 +1595,7 @@ class NotebookPane(Vertical):
         else:
             self._last_run_cid = state.cid
             self.run_worker(self.run_cells([state.cid]), group="run")
-            self.call_after_refresh(self._follow_focus_after_run, state)
-
-    def _follow_focus_after_run(self, ran: CellState, passes: int = 8) -> None:
-        """Keep the cell the focus moves to after a run on screen (shift+enter goes to the next
-        cell, or to a new one). That cell is scrolled into view when it is selected, but its own
-        mount and the output of the cell that ran can still change the layout after that, so it
-        is looked at again on the next few paints: until the focus has moved, then twice more."""
-        current = self.current_cell()
-        if current is not None and current.state is not ran and current.pane is self and current.is_attached:
-            current.scroll_visible(animate=False, immediate=True)
-            passes = min(passes, 3)
-        if passes > 1:
-            self.call_after_refresh(self._follow_focus_after_run, ran, passes - 1)
+            self._ran_at = time.monotonic()
 
     async def run_last(self) -> None:
         """r r: run again the cell run last, wherever the cursor is; the current cell if none ran yet."""
