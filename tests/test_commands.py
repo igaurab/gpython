@@ -432,6 +432,28 @@ def test_shift_enter_keeps_the_viewport(tmp_path):
     ui(tmp_path, test, sources=many, kernel=True)
 
 
+def test_output_painted_after_the_focus_moved_on_keeps_the_new_cell_on_screen(tmp_path):
+    many = [f"v{i} = {i}" for i in range(30)]
+
+    async def test(app, pilot):
+        pane = app.pane
+        box = app.query_one("#cells")
+        last = app.cells()[-1]
+        last.editor.focus(scroll_visible=False)
+        last.scroll_visible(animate=False, immediate=True)
+        await pilot.pause()
+        last.state.add_output("stream", {"name": "stdout", "text": "one\ntwo\nthree\nfour\n"})
+        pane._keep_focus_visible(last.state)
+        new = await pane._insert(last)
+        pane.select_state(new.state, "insert")
+        for _ in range(10):
+            await pilot.pause(0.05)
+        assert app.focused is new.editor
+        assert box.region.contains_region(new.region)
+
+    ui(tmp_path, test, sources=many, kernel=False)
+
+
 @pytest.mark.parametrize("typed", ["Q!", "q!", "QA!"])
 def test_quit_without_saving_in_any_case(tmp_path, typed):
     async def test(app, pilot):

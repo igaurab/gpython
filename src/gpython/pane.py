@@ -1079,21 +1079,22 @@ class NotebookPane(Vertical):
 
     def _keep_focus_visible(self, ran: CellState) -> None:
         """New output above the focused cell pushes it down; keep the user's cell on screen.
-        One scroll is queued at a time, however many cells end before the next paint."""
-        if self._focus_scroll_pending:
+        One scroll is queued at a time, however many cells end before the next paint. Which
+        cell has the focus is asked when the output is on screen, not now: shift+enter moves
+        the focus to the next cell while the output of the cell that ran waits to be painted."""
+        if self._focus_scroll_pending or self.app.focused is None:
             return
-        current = self.current_cell()
-        if current is not None and current.state is not ran and self.app.focused is not None and current.pane is self:
-            self._focus_scroll_pending = True
-            if self._pacer is not None:
-                self._pacer.after_paint(lambda: self._scroll_focus_into_view(current))
-            else:
-                self.call_after_refresh(self._scroll_focus_into_view, current)
+        self._focus_scroll_pending = True
+        if self._pacer is not None:
+            self._pacer.after_paint(lambda: self._scroll_focus_into_view(ran))
+        else:
+            self.call_after_refresh(self._scroll_focus_into_view, ran)
 
-    def _scroll_focus_into_view(self, cell: Cell) -> None:
+    def _scroll_focus_into_view(self, ran: CellState) -> None:
         self._focus_scroll_pending = False
-        if cell.is_attached:
-            cell.scroll_visible(animate=False, immediate=True)
+        current = self.current_cell()
+        if current is not None and current.state is not ran and current.pane is self and current.is_attached and self.app.focused is not None:
+            current.scroll_visible(animate=False, immediate=True)
 
     async def refresh_vars(self, graph: Graph) -> None:
         names = set().union(*graph.defs.values()) if graph.defs else set()
