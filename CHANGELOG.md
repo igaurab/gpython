@@ -8,6 +8,8 @@ this file as its notes.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-15
+
 ### Added
 - You and an agent on the same notebook. A cell that an agent wrote or changed says so in its
   header with the agent's name (`✎ claude-code`); the mark goes when you edit the cell
@@ -141,6 +143,14 @@ this file as its notes.
 
 ### Changed
 - `ctrl+shift+enter` no longer runs the cell; `ctrl+enter` does.
+
+### Fixed
+- Top-level `await`, `async for` and `async with` run on Python 3.14; gpython no longer calls
+  them a syntax error, and an error in such a cell keeps its real line number.
+- The debugger and the agents' `debug` postmortem show the frames of cells that ran in a
+  concurrent group.
+- After `shift+enter` the cell that gets the focus stays on screen while the output and the
+  new cell are painted, also on a slow machine.
 
 ## [0.2.3] - 2026-11-19
 
@@ -396,7 +406,8 @@ First release on PyPI as `gpynb`: `uv tool install gpynb` gives the `gpython` co
 - Performance work so a keystroke paints in under 10 ms and the first frame is on screen
   within about 0.3 s of launch, with `scripts/bench.py` to keep it that way.
 
-[Unreleased]: https://github.com/igaurab/gpython/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/igaurab/gpython/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/igaurab/gpython/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/igaurab/gpython/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/igaurab/gpython/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/igaurab/gpython/compare/v0.2.0...v0.2.1
