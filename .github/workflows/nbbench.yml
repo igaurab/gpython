@@ -1,0 +1,45 @@
+name: nbbench correctness
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/nbbench.yml
+  workflow_dispatch:
+
+concurrency:
+  group: nbbench-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  nbbench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync
+      - name: Resolve nbbench main
+        run: echo "NBBENCH_SHA=$(git ls-remote https://github.com/NISH1001/nbbench HEAD | cut -f1)" >> "$GITHUB_ENV"
+      - name: Run nbbench, gpy only, size s
+        run: >
+          uvx --python 3.13
+          --from "nbbench[workloads,tools] @ git+https://github.com/NISH1001/nbbench@${NBBENCH_SHA}"
+          nbbench run --tools gpy --sizes s --gpy "$GITHUB_WORKSPACE" --results out
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## nbbench correctness check"
+            echo
+            echo "gpython \`${GITHUB_SHA}\`, nbbench \`${NBBENCH_SHA}\`. Shared GitHub runner: timings below are noisy and not benchmark results; cite only idle-machine runs from nbbench's results/."
+            echo
+            cat out/README.md 2>/dev/null || echo "no summary written"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nbbench-${{ github.sha }}
+          path: out/
+          if-no-files-found: warn
