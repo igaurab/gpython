@@ -304,6 +304,7 @@ class GPython(App):
         VimTextArea.enabled = vim
         VimTextArea.line_numbers = settings.get("line_numbers", True) is not False
         Cell.show_timing = settings.get("timing") is True
+        Cell.show_info = settings.get("cell_info", True) is not False
         self.status_bar = settings.get("status_bar", True) is not False
         self.keep_markers = settings.get("markers", True) is not False
         Explorer.icons = settings.get("icons", True) is not False
@@ -1567,6 +1568,14 @@ class GPython(App):
                 cell.refresh_header()
         config.save({"timing": on})
 
+    def set_cell_info(self, on: bool) -> None:
+        """:set info|noinfo: show the names each cell defines, uses and mutates in its header; saved as `cell_info`."""
+        Cell.show_info = on
+        for pane in self.workspace.buffers:
+            for cell in pane.cells():
+                cell.refresh_header()
+        config.save({"cell_info": on})
+
     def show_search(self, regex) -> None:
         """Paint the matches of `regex` in every editor (None: no highlight); repaints only on a change."""
         if regex == VimTextArea.search:
@@ -1817,7 +1826,7 @@ class GPython(App):
             (("fork",), "Try other code from the same state. :fork NAME makes a fork at this cell: a notebook file next to this one (name.fork-NAME.ipynb) with its own kernel in the state of this cell; the cells up to it are shared and locked there, the cells below are its own. :fork compare [NAMES] [-- EXPR ...] shows run times and values side by side, :fork diff [NAME] what a fork changed, :fork pull [NAME] cN copies a fork's cell here, :fork promote makes the fork the original, :fork drop [NAME] deletes it, :fork sync takes the original's cells again, :fork restart goes back to the state the fork starts from", self._ex_fork),
             (("forks",), "List the original and its forks with how their last run went; enter goes to one", lambda arg="": self._ex_fork("list")),
             (("img", "image"), "Show this cell's image on the full screen (v in cell mode; :img 2 shows the second). :img save [N] [file] saves it as PNG next to the notebook. :img open [N] opens it in the browser. :img save all and :img open all use all cells", self._ex_image),
-            (("set",), "Options: vim novim lazy nolazy concurrent noconcurrent concurrency=N concurrent_verify noconcurrent_verify nu nonu time notime autoinstall noautoinstall statusbar nostatusbar markers nomarkers icons noicons cursor=bar|underline|block. Debugger history: debug_detail=full|balanced|lean|auto (full is the default; auto is full until 10,000 steps, then balanced), debug_history=200MB debug_events debug_thinning=on|off debug_repr_chars debug_strip_items debug_grid_size debug_stats=watched|cpu|off. debug_<key>? shows the current value", self._ex_set),
+            (("set",), "Options: vim novim lazy nolazy concurrent noconcurrent concurrency=N concurrent_verify noconcurrent_verify nu nonu time notime info noinfo autoinstall noautoinstall statusbar nostatusbar markers nomarkers icons noicons cursor=bar|underline|block. Debugger history: debug_detail=full|balanced|lean|auto (full is the default; auto is full until 10,000 steps, then balanced), debug_history=200MB debug_events debug_thinning=on|off debug_repr_chars debug_strip_items debug_grid_size debug_stats=watched|cpu|off. debug_<key>? shows the current value", self._ex_set),
             (("clean",), "Save this .py file without its # %% lines. gpython keeps where the cells are in ~/.gpython. :set nomarkers does this for each file that you save", self._ex_clean),
             (("copy", "yank"), "Copy to the clipboard. :copy copies this cell. :copy all copies the notebook as code, with markdown as comments. :copy all metadata also keeps the # %% cell lines", self._ex_copy),
             (("time", "timing"), "Show or hide the run time in each cell header (t in cell mode; gpython keeps the setting)", lambda arg="": self.set_timing(not Cell.show_timing)),
@@ -1974,6 +1983,8 @@ class GPython(App):
             self.set_line_numbers(not option.startswith("no"))
         elif option in ("time", "timing", "notime", "notiming"):
             self.set_timing(not option.startswith("no"))
+        elif option in ("info", "noinfo"):
+            self.set_cell_info(option == "info")
         elif option in ("autoinstall", "noautoinstall"):
             self.set_autoinstall(option == "autoinstall")
         elif option in ("concurrent", "noconcurrent"):
@@ -1993,7 +2004,7 @@ class GPython(App):
         elif option.startswith("debug_"):
             self.set_debug_option(option)
         else:
-            self.notify(f"Unknown option: {option or '(none)'}. The options are: vim novim lazy nolazy concurrent noconcurrent concurrency=N concurrent_verify noconcurrent_verify nu nonu time notime autoinstall noautoinstall statusbar nostatusbar markers nomarkers icons noicons cursor=bar|underline|block debug_detail=full|balanced|lean|auto debug_<limit>=…", severity="error")
+            self.notify(f"Unknown option: {option or '(none)'}. The options are: vim novim lazy nolazy concurrent noconcurrent concurrency=N concurrent_verify noconcurrent_verify nu nonu time notime info noinfo autoinstall noautoinstall statusbar nostatusbar markers nomarkers icons noicons cursor=bar|underline|block debug_detail=full|balanced|lean|auto debug_<limit>=…", severity="error")
 
     def set_debug_option(self, option: str) -> None:
         """:set debug_detail=full|balanced|lean|auto picks the recorder's preset; :set debug_<limit>=value

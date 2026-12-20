@@ -8,6 +8,10 @@ this file as its notes.
 
 ## [Unreleased]
 
+### Added
+- `:set noinfo` hides the "defines … · uses …" names in the cell headers (`cell_info = false`
+  in the config; `:set info` shows them again).
+
 ## [0.3.0] - 2026-12-15
 
 ### Added

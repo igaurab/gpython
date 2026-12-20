@@ -607,6 +607,22 @@ def test_cell_timing_toggles_and_persists(tmp_path):
     ui(tmp_path, test)
 
 
+def test_cell_info_toggles_and_persists(tmp_path):
+    async def test(app, pilot):
+        first = app.cells()[0]
+        first.state.info = "defines x"
+        first.refresh_header()
+        assert Cell.show_info and "defines x" in first.header_text
+        await pilot.press("escape", ":", *"set noinfo", "enter")
+        await pilot.pause()
+        assert "defines x" not in first.header_text and config.load()["cell_info"] is False
+        await pilot.press(":", *"set info", "enter")
+        await pilot.pause()
+        assert "defines x" in first.header_text and config.load()["cell_info"] is True
+
+    ui(tmp_path, test)
+
+
 def test_format_duration():
     assert [format_duration(s) for s in (0.0123, 0.42, 1.5, 65)] == ["12ms", "420ms", "1.50s", "1m 05s"]
 

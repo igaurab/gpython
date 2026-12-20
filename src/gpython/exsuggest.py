@@ -55,6 +55,8 @@ SET_OPTIONS: Candidates = [
     ("nonu", "Hide the line numbers"),
     ("time", "Show the run time in each cell header"),
     ("notime", "Hide the run time"),
+    ("info", "Show the names each cell defines, uses and mutates in its header"),
+    ("noinfo", "Hide the names in the cell headers"),
     ("autoinstall", "Install a missing module without a question"),
     ("noautoinstall", "Ask before a missing module is installed"),
     ("statusbar", "Show the status bar"),

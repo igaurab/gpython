@@ -572,6 +572,7 @@ class Cell(Vertical):
 
     can_focus = True
     show_timing = False
+    show_info = True
 
     kind = delegated("state", "kind")
     spec = delegated("state", "spec")
@@ -1021,7 +1022,7 @@ class Cell(Vertical):
     def _render_header(self) -> None:
         state = self.state
         elapsed = int(time.perf_counter() - state._run_start) if state.status == "running" else 0
-        key = (state.kind, state.status, state.info, state.label, state.exec_count, state.duration, elapsed, self.selected, state.code_hidden, state.folded, self.show_timing, state.checkpoint is not None, state.fork_mark, state.marks)
+        key = (state.kind, state.status, state.info, state.label, state.exec_count, state.duration, elapsed, self.selected, state.code_hidden, state.folded, self.show_timing, self.show_info, state.checkpoint is not None, state.fork_mark, state.marks)
         if key == self._header_key:
             return
         self._header_key = key
@@ -1051,7 +1052,8 @@ class Cell(Vertical):
             parts.append((state.fork_mark, "dim"))
         if state.marks is not None:
             parts.append((state.marks.header, "italic"))
-        parts.append(("  " + state.info, "dim"))
+        if self.show_info and state.info:
+            parts.append(("  " + state.info, "dim"))
         if state.code_hidden:
             parts.append(("  · code hidden (h shows)", "dim italic"))
         self._set_header(self._selected_style(Text.assemble(*parts)))
